@@ -5,7 +5,13 @@ from hypothesis import given
 from hypothesis import settings as hyp_settings
 from hypothesis import strategies as st
 
-from evolv.graph.fix import FixProposal, ObjRef, resolve_status
+from evolv.graph.fix import (
+    PER_CLASS_ACTIONS,
+    FixProposal,
+    ObjRef,
+    resolve_status,
+    validate_proposal,
+)
 from evolv.graph.questions import answered, to_calls
 
 EVIDENCE = [
@@ -29,6 +35,29 @@ ACTION = FixProposal(
     evidence_ids=["E1"],
 )
 TARGET = {"kind": "Deployment", "name": "hog", "namespace": "default"}
+
+
+JOB_EVIDENCE = [
+    {
+        "id": "J1",
+        "excerpt": '{"kind":"Job","metadata":{"name":"batch","namespace":"default"},"status":{"conditions":[{"type":"Failed","reason":"BackoffLimitExceeded"}]}}',
+        "subjects": [{"kind": "Job", "name": "batch", "namespace": "default"}],
+    },
+    {
+        "id": "P1",
+        "excerpt": '{"kind":"Pod","metadata":{"name":"batch-pod","ownerReferences":[{"kind":"Job","name":"batch"}]},"status":{"containerStatuses":[{"state":{"terminated":{"reason":"Error","exitCode":1}}}]}}',
+        "subjects": [{"kind": "Job", "name": "batch", "namespace": "default"}],
+    },
+]
+JOB_ACTION = FixProposal(
+    kind="operator_action",
+    operator_action="escalate_owner",
+    cls="job_failure",
+    target=ObjRef(kind="Job", name="batch", namespace="default"),
+    operator_steps=["Contact the Job owner"],
+    derivation="The Job condition and owned Pod show failure",
+    evidence_ids=["J1", "P1"],
+)
 
 
 def _rca(**kw) -> dict:
@@ -123,6 +152,52 @@ def test_an_action_needs_evidence_and_a_target():
     bare = ACTION.model_copy(update={"evidence_ids": [], "target": None})
     status, reasons = resolve_status(_rca(), EVIDENCE, {}, bare)
     assert status == "likely" and "proposal_invalid" in reasons
+
+
+def test_escalate_owner_is_only_mapped_to_job_failure():
+    assert PER_CLASS_ACTIONS["job_failure"] == ("escalate_owner",)
+    assert all(
+        "escalate_owner" not in actions
+        for cls, actions in PER_CLASS_ACTIONS.items()
+        if cls != "job_failure"
+    )
+
+
+@pytest.mark.parametrize("cls", ["", "crash_oom", "app_rbac"])
+def test_escalate_owner_is_rejected_without_job_failure_class(cls):
+    proposal = JOB_ACTION.model_copy(update={"cls": cls})
+    errors = validate_proposal(proposal, {"J1", "P1"}, JOB_EVIDENCE)
+    assert errors, (cls, errors)
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        JOB_EVIDENCE[:1],
+        [
+            {**item, "excerpt": item["excerpt"].replace('"Failed"', '"Complete"')}
+            for item in JOB_EVIDENCE
+        ],
+        [{**item, "subjects": []} for item in JOB_EVIDENCE],
+    ],
+)
+def test_escalate_owner_requires_both_job_status_and_owned_pod_evidence(evidence):
+    assert validate_proposal(JOB_ACTION, {"J1", "P1"}, evidence)
+
+
+def test_validated_job_escalation_alone_never_concludes():
+    rca = _rca(root_cause={"cls": "job_failure", "resource": "job/batch"})
+    rca["evidence_ids"] = ["J1", "P1"]
+    status, reasons = resolve_status(rca, JOB_EVIDENCE, {}, JOB_ACTION)
+    assert status == "likely"
+    assert "escalation_not_remediation" in reasons
+
+
+def test_job_failure_without_a_validated_fix_stays_likely():
+    rca = _rca(root_cause={"cls": "job_failure", "resource": "job/batch"})
+    rca["evidence_ids"] = ["J1", "P1"]
+    status, reasons = resolve_status(rca, JOB_EVIDENCE, {}, None)
+    assert status == "likely" and "no_validated_fix" in reasons
 
 
 # ---- structural question coverage -----------------------------------------

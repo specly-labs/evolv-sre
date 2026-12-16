@@ -2,7 +2,7 @@
 
 import pytest
 
-from evolv.graph.fix import FixProposal, ObjRef, resolve_status
+from evolv.graph.fix import FixProposal, ObjRef, resolve_status, validate_proposal
 from evolv.graph.nodes.propose import apply_patch, guardrails, live_path, render_diff
 from evolv.graph.patchable import PATCHABLE, path_allowed
 
@@ -539,6 +539,35 @@ def test_a_refused_patch_falls_back_to_an_operator_action():
 
     assert OPERATOR_FALLBACK["image_pull"] == "rotate_credential"
     assert OPERATOR_FALLBACK["quota"] == "adjust_quota"
+    assert OPERATOR_FALLBACK["job_failure"] == "escalate_owner"
+
+
+def test_failed_job_has_a_valid_human_escalation():
+    proposal = FixProposal(
+        kind="operator_action",
+        operator_action="escalate_owner",
+        target=ObjRef(kind="Job", name="batch", namespace="default"),
+        evidence_ids=["E1", "E2"],
+        operator_steps=["Contact the Job owner"],
+        derivation="The Job reports Failed",
+        cls="job_failure",
+    )
+    evidence = [
+        {
+            "id": "E1",
+            "excerpt": '{"kind":"Job","metadata":{"name":"batch","namespace":"default"},"status":{"conditions":[{"type":"Failed","reason":"BackoffLimitExceeded"}]}}',
+            "subjects": [{"kind": "Job", "name": "batch", "namespace": "default"}],
+        },
+        {
+            "id": "E2",
+            "excerpt": '{"kind":"Pod","metadata":{"name":"batch-pod","namespace":"default","ownerReferences":[{"kind":"Job","name":"batch"}]},"status":{"phase":"Failed","containerStatuses":[{"lastState":{"terminated":{"reason":"Error","exitCode":1}}}]}}',
+            "subjects": [
+                {"kind": "Pod", "name": "batch-pod", "namespace": "default"},
+                {"kind": "Job", "name": "batch", "namespace": "default"},
+            ],
+        },
+    ]
+    assert validate_proposal(proposal, {"E1", "E2"}, evidence) == []
 
 
 def test_the_env_guard_and_redaction_share_one_pattern_list():
