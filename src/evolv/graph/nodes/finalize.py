@@ -47,6 +47,7 @@ def make_finalize(deps: Any):
             fix_mod.proposal_from_state({**state, "fix": fix}),
         )
         rca["status"] = status
+        rca["status_reasons"] = list(reasons)
         rca["status_reasons"] = reasons
         if fix is not None:
             fix["validated"] = status == "conclusive"

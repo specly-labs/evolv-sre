@@ -290,6 +290,40 @@ class Meter(RuntimeMeter):
             self.add(prompt, completion)
 
 
+def _diagnostics(out: dict, meter: Any) -> dict:
+    """What the run knew, why it was capped, and where its evidence came from.
+
+    Triage classes are recomputed with the shared classifier rather than read from a
+    model's summary: the prior a diagnosis is judged against must be the cluster's, and
+    `loops` counts re-entries into `triage_and_plan`, which is what the loop does.
+    """
+    rca = (out or {}).get("rca") or {}
+    classes: list[str] = []
+    snap = (out or {}).get("triage")
+    if snap is not None and hasattr(snap, "pods"):
+        from evolv.scanner.classify import matches
+
+        classes = sorted({m.issue for m in matches(snap)})
+    nodes = [str(c.get("node") or "") for c in meter.calls]
+    rejected = [str(r) for r in ((out or {}).get("fix_rejections") or []) if str(r).strip()]
+    codes = sorted({r.split(":", 1)[0] for r in rejected})
+    tiers: dict[str, int] = {}
+    origins: dict[str, int] = {}
+    for item in (out or {}).get("evidence") or []:
+        tier = str(item.get("tier") or "unknown")
+        origin = str(item.get("origin") or item.get("source") or "unknown")
+        tiers[tier] = tiers.get(tier, 0) + 1
+        origins[origin] = origins.get(origin, 0) + 1
+    return {
+        "triage_classes": classes,
+        "status_reasons": list(rca.get("status_reasons") or []),
+        "rejection_codes": codes,
+        "loops": max(0, nodes.count("triage_and_plan") - 1),
+        "evidence_tiers": tiers,
+        "evidence_origins": origins,
+    }
+
+
 def _totals(meter: Any) -> dict:
     """Per-run token totals and the rate, summed from the calls the run recorded."""
     from evolv.eval.pricing import rate_for
@@ -336,6 +370,15 @@ class RunRecord:
     completion_tokens: int = 0
     reasoning_tokens: int = 0
     priced_with: str = ""
+    # What the run new: the triage classes it started from, why the status was capped,
+    # which guardrails refused a proposal, and how many loops and retries it took.
+    triage_classes: list[str] = field(default_factory=list)
+    status_reasons: list[str] = field(default_factory=list)
+    rejection_codes: list[str] = field(default_factory=list)
+    loops: int = 0
+    # Evidence provenance: a report can only claim what it can say the origin of.
+    evidence_tiers: dict[str, int] = field(default_factory=dict)
+    evidence_origins: dict[str, int] = field(default_factory=dict)
     # What the run proposed, and what a server said about it. Without these a pass cannot
     # be reviewed after the terminal has scrolled: `1/1` says the predicates held, not how.
     fix: dict = field(default_factory=dict)
@@ -442,6 +485,7 @@ def run_scenario(
         )
     return RunRecord(
         **_totals(meter),
+        **_diagnostics(out, meter),
         scenario=scenario,
         attempt=attempt,
         model=meter.model,
