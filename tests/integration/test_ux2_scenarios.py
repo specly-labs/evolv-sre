@@ -61,6 +61,7 @@ class _Cluster(FakeRuntime):
         """A pod list names its controller, as the API server's does."""
         if self.owner and tier == "T0":
             self.t0_calls.append((name, args))
+            self.meter.tool(name)
             return {
                 "items": [
                     {
@@ -199,7 +200,10 @@ async def test_a_scenario_reaches_its_expected_status(
     rca = out.get("rca") or {}
     assert rca.get("status") == want, rca.get("status_reasons")
     if want == "conclusive":
-        assert (out.get("fix") or {}).get("validated") is True
+        fix = out.get("fix") or {}
+        assert fix.get("validated") is True
+        assert not fix.get("errors"), fix.get("errors")
+        assert set(fix.get("evidence_ids") or []) <= {e["id"] for e in out.get("evidence") or []}
     else:
         assert rca.get("status_reasons"), "a capped status names why"
 
