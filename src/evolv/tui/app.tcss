@@ -125,3 +125,29 @@ Screen {
     text-style: bold;
     margin-bottom: 1;
 }
+
+#fix-actions {
+    height: 3;
+    align: center middle;
+    display: none;
+}
+
+#fix-actions Button {
+    margin: 0 1;
+}
+
+Screen.-compact #body {
+    layout: vertical;
+}
+
+Screen.-compact #left {
+    width: 1fr;
+    height: 1fr;
+}
+
+Screen.-compact #right {
+    width: 1fr;
+    height: 1fr;
+    border-left: none;
+    border-top: solid $panel;
+}
