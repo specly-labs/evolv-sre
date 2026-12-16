@@ -91,6 +91,7 @@ PER_CLASS: dict[str, Checklist] = {
     "network_dns": DIRECT_CAUSE,
     "ingress_backend": DIRECT_CAUSE + CONFIG_OBSERVED,
     "rollout_stuck": DIRECT_CAUSE + CONFIG_OBSERVED,
+    "job_failure": DIRECT_CAUSE,
     "quota": DIRECT_CAUSE + CONFIG_OBSERVED,
     "node_pressure": DIRECT_CAUSE,
     "admission_webhook": DIRECT_CAUSE,
