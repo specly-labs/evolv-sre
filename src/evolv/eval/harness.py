@@ -181,6 +181,8 @@ class Meter(RuntimeMeter):
         from evolv.eval.pricing import rate_for
 
         rate = rate_for(self.model)
+        usage = dict(getattr(self, "last_usage", None) or {})
+        reasoning_tokens = reasoning_tokens or int(usage.get("reasoning_tokens") or 0)
         usd = cost_usd(self.model, prompt_tokens, completion_tokens, local=self.local) or 0.0
         self.calls.append(
             {
@@ -192,6 +194,8 @@ class Meter(RuntimeMeter):
                 # the sum of these, so a reader can recompute it instead of trusting it.
                 "usd": round(usd, 9),
                 "priced_with": rate.describe() if rate else "unpriced",
+                # What the provider reported, not what this code read out of it.
+                "usage": usage,
             }
         )
         entry = self.by_node.setdefault(
