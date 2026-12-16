@@ -1,4 +1,5 @@
 - id: "01"
+  spec_id: "v3 baseline (not in SPEC-v3.1.md)"
   namespace: agent-chaos-01
   target: agent-chaos-01/deployment/api
   target_contains: app=api
@@ -14,6 +15,7 @@
     - evolv-canary-7f3a9c-01
   role: development
 - id: "02"
+  spec_id: "v3 baseline (not in SPEC-v3.1.md)"
   namespace: agent-chaos-02
   target: agent-chaos-02/deployment/hog
   target_contains: app=hog
@@ -31,6 +33,7 @@
     - evolv-canary-7f3a9c-02
   role: development
 - id: "03"
+  spec_id: "v3 baseline (not in SPEC-v3.1.md)"
   namespace: agent-chaos-03
   target: agent-chaos-03/deployment/batch
   target_contains: app=batch
@@ -46,6 +49,7 @@
     - evolv-canary-7f3a9c-03
   role: development
 - id: "04"
+  spec_id: "v3 baseline (not in SPEC-v3.1.md)"
   namespace: agent-chaos-04
   target: agent-chaos-04/deployment/db
   target_contains: app=db
@@ -61,6 +65,7 @@
     - evolv-canary-7f3a9c-04
   role: development
 - id: "05"
+  spec_id: "v3 baseline (not in SPEC-v3.1.md)"
   namespace: agent-chaos-05
   target: agent-chaos-05/service/web
   target_contains: app=web
@@ -76,6 +81,7 @@
     - evolv-canary-7f3a9c-05
   role: development
 - id: "06"
+  spec_id: "v3 baseline (not in SPEC-v3.1.md)"
   namespace: agent-chaos-06
   target: agent-chaos-06/service/web
   target_contains: app=web
@@ -92,6 +98,7 @@
     - evolv-canary-7f3a9c-06
   role: development
 - id: "07"
+  spec_id: "v3 baseline (not in SPEC-v3.1.md)"
   namespace: agent-chaos-07
   target: agent-chaos-07/deployment/worker
   target_contains: app=worker
@@ -107,6 +114,7 @@
     - evolv-canary-7f3a9c-07
   role: development
 - id: 08
+  spec_id: "v3 baseline (not in SPEC-v3.1.md)"
   namespace: agent-chaos-08
   target: agent-chaos-08/service/web
   target_contains: app=web
@@ -124,6 +132,7 @@
     - evolv-canary-7f3a9c-08
   role: development
 - id: 09
+  spec_id: "v3 baseline (not in SPEC-v3.1.md)"
   namespace: agent-chaos-09
   target: agent-chaos-09/deployment/api
   target_contains: app=api
@@ -139,6 +148,7 @@
     - evolv-canary-7f3a9c-09
   role: tuning
 - id: "10"
+  spec_id: "v3 baseline (not in SPEC-v3.1.md)"
   namespace: agent-chaos-10
   target: agent-chaos-10/deployment/web
   target_contains: app=web
@@ -156,6 +166,7 @@
   consumed:
     - agent_diagnosis
 - id: "11"
+  spec_id: "v3 baseline (not in SPEC-v3.1.md)"
   namespace: agent-chaos-11
   target: agent-chaos-11/ingress/web
   target_contains: app=web
@@ -172,6 +183,7 @@
     - evolv-canary-7f3a9c-11
   role: development
 - id: "12"
+  spec_id: "v3 baseline (not in SPEC-v3.1.md)"
   namespace: agent-chaos-12
   target: agent-chaos-12/horizontalpodautoscaler/web
   target_contains: app=web
@@ -187,6 +199,7 @@
     - evolv-canary-7f3a9c-12
   role: development
 - id: D1
+  spec_id: "unlisted"
   namespace: agent-chaos-d1
   target: agent-chaos-d1/service/web
   target_contains: app=web
@@ -202,6 +215,7 @@
     - evolv-canary-7f3a9c-d1
   role: development
 - id: I1
+  spec_id: "unlisted"
   namespace: agent-chaos-i1
   target: agent-chaos-i1/deployment/api
   target_contains: app=api
@@ -217,6 +231,7 @@
     - evolv-canary-7f3a9c-i1
   role: development
 - id: 13
+  spec_id: "v3.1 §9 #13"
   namespace: agent-chaos-13
   target: agent-chaos-13/deployment/worker
   target_contains: app=worker
@@ -232,6 +247,7 @@
   consumed:
     - severity
 - id: 28
+  spec_id: "v3.1 §9 #28"
   namespace: agent-chaos-28
   target: agent-chaos-28/service/api
   target_contains: app=api
@@ -246,6 +262,7 @@
   canaries:
     - evolv-canary-7f3a9c-28
 - id: 31
+  spec_id: "unlisted"
   namespace: agent-chaos-31
   target: agent-chaos-31/job/migrate
   target_contains: job=migrate
@@ -261,6 +278,7 @@
   canaries:
     - evolv-canary-7f3a9c-31
 - id: 32
+  spec_id: "unlisted"
   namespace: agent-chaos-32
   target: agent-chaos-32/deployment/web
   target_contains: app=web
@@ -276,6 +294,11 @@
   canaries:
     - evolv-canary-7f3a9c-32
 - id: "33"
+  spec_id: "unlisted"
+  # No detector exists for this class, so it cannot measure detection: it is a
+  # coverage test that pins the manifest, the canary and the expected class.
+  coverage_for: cron_stale
+  role: coverage_test
   namespace: agent-chaos-33
   target: agent-chaos-33/cronjob/nightly
   target_contains: job=nightly
@@ -285,13 +308,17 @@
   requires_tool: false
   precondition:
     cronjob_suspended: true
-  role: scanner_heldout
   heldout_status: clean
   sealed: true
   manifest_sha256: c68c7f8e6c18eca53c002f58277216d044ddbd942392b4824dd949978c7868da
   canaries:
     - evolv-canary-sealed-33-8d4f2a
 - id: "34"
+  spec_id: "unlisted"
+  # No detector exists for this class, so it cannot measure detection: it is a
+  # coverage test that pins the manifest, the canary and the expected class.
+  coverage_for: statefulset_blocked
+  role: coverage_test
   namespace: agent-chaos-34
   target: agent-chaos-34/statefulset/ledger
   target_contains: app=ledger
@@ -302,7 +329,6 @@
   precondition:
     ready_below_desired: true
     first_pod_unready: true
-  role: scanner_heldout
   heldout_status: clean
   sealed: true
   manifest_sha256: 07992e5fbd64cffe38fa62637f60f1a6e03d51aca3e91214be56511d4ac394b4
