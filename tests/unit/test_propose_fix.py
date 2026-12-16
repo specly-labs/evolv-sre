@@ -555,7 +555,7 @@ def test_failed_job_has_a_valid_human_escalation():
     evidence = [
         {
             "id": "E1",
-            "excerpt": '{"kind":"Job","metadata":{"name":"batch","namespace":"default"},"status":{"conditions":[{"type":"Failed","reason":"BackoffLimitExceeded"}]}}',
+            "excerpt": '{"kind":"Job","metadata":{"name":"batch","namespace":"default"},"status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded"}]}}',
             "subjects": [{"kind": "Job", "name": "batch", "namespace": "default"}],
         },
         {

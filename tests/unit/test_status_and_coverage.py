@@ -40,12 +40,12 @@ TARGET = {"kind": "Deployment", "name": "hog", "namespace": "default"}
 JOB_EVIDENCE = [
     {
         "id": "J1",
-        "excerpt": '{"kind":"Job","metadata":{"name":"batch","namespace":"default"},"status":{"conditions":[{"type":"Failed","reason":"BackoffLimitExceeded"}]}}',
+        "excerpt": '{"kind":"Job","metadata":{"name":"batch","namespace":"default"},"status":{"conditions":[{"type":"Failed","status":"True","reason":"BackoffLimitExceeded"}]}}',
         "subjects": [{"kind": "Job", "name": "batch", "namespace": "default"}],
     },
     {
         "id": "P1",
-        "excerpt": '{"kind":"Pod","metadata":{"name":"batch-pod","ownerReferences":[{"kind":"Job","name":"batch"}]},"status":{"containerStatuses":[{"state":{"terminated":{"reason":"Error","exitCode":1}}}]}}',
+        "excerpt": '{"kind":"Pod","metadata":{"name":"batch-pod","namespace":"default","ownerReferences":[{"kind":"Job","name":"batch"}]},"status":{"containerStatuses":[{"state":{"terminated":{"reason":"Error","exitCode":1}}}]}}',
         "subjects": [{"kind": "Job", "name": "batch", "namespace": "default"}],
     },
 ]
@@ -179,6 +179,17 @@ def test_escalate_owner_is_rejected_without_job_failure_class(cls):
             for item in JOB_EVIDENCE
         ],
         [{**item, "subjects": []} for item in JOB_EVIDENCE],
+        [
+            {**item, "excerpt": item["excerpt"].replace('"status":"True"', '"status":"False"')}
+            for item in JOB_EVIDENCE
+        ],
+        [
+            {
+                **item,
+                "excerpt": item["excerpt"].replace('"namespace":"default"', '"namespace":"other"'),
+            }
+            for item in JOB_EVIDENCE
+        ],
     ],
 )
 def test_escalate_owner_requires_both_job_status_and_owned_pod_evidence(evidence):
