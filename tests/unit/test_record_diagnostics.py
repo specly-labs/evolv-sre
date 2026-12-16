@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 from evolv.eval.harness import Caps, Meter, run_scenario
@@ -10,6 +12,9 @@ from evolv.scanner.snapshot import Snapshot
 
 def meter() -> Meter:
     return Meter(caps=Caps(run_usd=10.0, session_usd=10.0), model="gpt-6-luna")
+
+
+_snapshot = Snapshot(namespace="agent-lab")
 
 
 def test_a_record_carries_the_prior_reasons_and_provenance():
@@ -59,6 +64,39 @@ def test_a_record_carries_the_prior_reasons_and_provenance():
     assert record.loops == 1, "a second triage_and_plan call is one loop"
     assert record.evidence_tiers == {"A0": 2, "T0": 1}
     assert record.evidence_origins == {"triage": 2, "tool": 1}
+
+
+def test_calls_and_retries_are_per_run_not_session_cumulative():
+    m = meter()
+    snapshot = _snapshot
+
+    def response():
+        return SimpleNamespace(
+            content="{}",
+            usage_metadata={"input_tokens": 100, "output_tokens": 10},
+            response_metadata={},
+        )
+
+    def first() -> dict:
+        for _ in range(3):
+            m.llm([], response())
+            m.record_call("triaging", 100, 10)
+        return {"steps": 1, "rca": {"status": "likely"}, "triage": snapshot}
+
+    def second() -> dict:
+        m.llm([], response())
+        m.record_call("triaging", 100, 10)
+        m.note_request()
+        m.note_request()
+        return {"steps": 1, "rca": {"status": "likely"}, "triage": snapshot}
+
+    one = run_scenario("01", 1, meter=m, run=first, cleanup=lambda: None)
+    two = run_scenario("02", 1, meter=m, run=second, cleanup=lambda: None)
+
+    assert one.llm_calls == 3
+    assert two.llm_calls == 1, "the session total is not this scenario's call count"
+    assert two.session_llm_calls == 4
+    assert two.retries == 1, "one request produced no itemised call"
 
 
 def test_an_empty_run_has_empty_diagnostics_rather_than_missing_keys():

@@ -56,6 +56,8 @@ class Meter:
     run_id: str = ""
     steps: int = 0
     llm_calls: int = 0
+    # Cumulative across a session, so a per-run record can still say what the session did.
+    session_llm_calls: int = 0
     tool_calls: int = 0
     sandbox_runs: int = 0
     prompt_tokens: int = 0
@@ -108,6 +110,7 @@ class Meter:
         else:
             prompt, completion = _estimate(messages), _estimate([response])
         self.llm_calls += 1
+        self.session_llm_calls += 1
         self.prompt_tokens += prompt
         self.completion_tokens += completion
         self.events.append(

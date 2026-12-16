@@ -173,6 +173,9 @@ class Meter(RuntimeMeter):
     def start_run(self) -> None:
         self.run_tokens = 0
         self.run_usd = 0.0
+        # Per-run, like the money: a record is about one scenario, and the session total
+        # lives in `session_llm_calls`.
+        self.llm_calls = 0
         self.calls = []
         self.by_node = {}
         self.requests = 0
@@ -333,6 +336,10 @@ def _totals(meter: Any) -> dict:
 
     rate = rate_for(meter.model)
     return {
+        # Per run, because a record is about one scenario: `llm_calls` was session
+        # cumulative, which made a 5-call scenario look like a 72-call one.
+        "llm_calls": int(getattr(meter, "llm_calls", 0) or 0),
+        "session_llm_calls": int(getattr(meter, "session_llm_calls", 0) or 0),
         "prompt_tokens": sum(int(c.get("prompt_tokens") or 0) for c in meter.calls),
         "completion_tokens": sum(int(c.get("completion_tokens") or 0) for c in meter.calls),
         "reasoning_tokens": sum(int(c.get("reasoning_tokens") or 0) for c in meter.calls),
@@ -358,6 +365,7 @@ class RunRecord:
     # An aborted run still says how far it got: a record of nothing is not a record.
     last_node: str = ""
     llm_calls: int = 0
+    session_llm_calls: int = 0
     evidence: int = 0
     # Every model call, with the node that made it: a per-node breakdown is how prompt
     # bloat becomes visible instead of being averaged away.
@@ -477,7 +485,6 @@ def run_scenario(
             spent_usd=round(meter.run_usd, 6),
             cap_usd=caps_usd_for(meter),
             last_node=str(progress.get("node") or ""),
-            llm_calls=int(meter.llm_calls),
             calls=list(meter.calls),
             by_node=dict(meter.by_node),
             requests=int(meter.requests),
@@ -499,7 +506,6 @@ def run_scenario(
         category=str((out.get("rca") or {}).get("root_cause", {}).get("cls", "unknown")),
         spent_usd=round(usd, 6),
         cap_usd=caps_usd_for(meter),
-        llm_calls=int(meter.llm_calls),
         calls=list(meter.calls),
         by_node=dict(meter.by_node),
         requests=int(meter.requests),
