@@ -85,6 +85,9 @@ class Session:
         self._rebuild()
 
     def new_thread(self, cluster_fp: str) -> str:
+        begin_run = getattr(self.runtime, "begin_run", None)
+        if begin_run is not None:
+            begin_run()
         self.thread_id = f"{cluster_fp[:8]}:{uuid.uuid4().hex[:8]}"
         return self.thread_id
 

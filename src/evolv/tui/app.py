@@ -1,8 +1,8 @@
-"""The operator console. One screen: run state left, evidence and budget right.
+"""The tabbed operator console for triage, runs, reports, evidence, and tools.
 
-The app is a view: Session (runner.py) owns the graph, the audit log and the
-checkpoint file, so the pilot tests drive the same code path the keys do. Nothing
-blocking runs on the event loop; graph work is an exclusive worker.
+The app is a view: Session (runner.py) owns the graph, audit log, and checkpoint
+file, so pilot tests drive the same code path as keyboard use. Graph work is an
+exclusive worker; blocking work never runs on the event loop.
 """
 
 from __future__ import annotations
@@ -20,8 +20,16 @@ from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.command import SimpleProvider
-from textual.containers import Horizontal, Vertical
-from textual.widgets import Button, DataTable, Footer, Input, Label, RichLog, Static
+from textual.containers import Horizontal
+from textual.widgets import (
+    Button,
+    DataTable,
+    Input,
+    RichLog,
+    Static,
+    TabbedContent,
+    TabPane,
+)
 
 from evolv.tui.modals import Chooser, PromotionModal
 from evolv.tui.stream import StreamBuffer
@@ -64,12 +72,12 @@ class AgentCommands(SimpleProvider):
                     (
                         "Copy validated fix",
                         app.action_copy_fix,
-                        "Copy the validated proposal as JSON",
+                        "Copy the active validated Fix section",
                     ),
                     (
                         "Save validated fix",
                         app.action_save_fix,
-                        "Save the validated proposal as a private JSON file",
+                        "Save the active Fix section as a private text file",
                     ),
                 ]
             )
@@ -86,12 +94,29 @@ class AgentApp(App[None]):
     COMMAND_PALETTE_DISPLAY = "Ctrl+P"
 
     BINDINGS: ClassVar[list[Binding]] = [
-        Binding("ctrl+c", "cancel_run", "Cancel run", priority=True),
-        Binding("ctrl+shift+c", "copy_fix", "Copy fix", show=False),
-        Binding("ctrl+shift+s", "save_fix", "Save fix", show=False),
-        Binding("f1", "help", "Help"),
-        Binding("f5", "refresh_panels", "Refresh"),
-        Binding("ctrl+q", "quit", "Quit"),
+        Binding("ctrl+q", "quit_or_cancel", "Quit"),
+        Binding("q", "quit_or_cancel", "Quit / cancel"),
+        Binding("ctrl+c", "copy_fix", "Copy fix"),
+        Binding("c", "copy_fix", "Copy fix"),
+        Binding("s", "save_fix", "Save fix"),
+        Binding("r", "refresh_panels", "Refresh"),
+        Binding("n", "focus_filter", "Namespace", show=False),
+        Binding("h", "toggle_healthy", "Healthy", show=False),
+        Binding("o", "cycle_sort", "Sort", show=False),
+        Binding("v", "toggle_verbose", "Verbosity", show=False),
+        Binding("space", "select_finding", "Select", show=False),
+        Binding("escape", "escape_view", "Back / cancel"),
+        Binding("left", "previous_fix_section", "Fix section", show=False),
+        Binding("right", "next_fix_section", "Fix section", show=False),
+        Binding("1", "tab_triage", show=False, priority=True),
+        Binding("2", "tab_run", show=False, priority=True),
+        Binding("3", "tab_report", show=False, priority=True),
+        Binding("4", "tab_evidence", show=False, priority=True),
+        Binding("5", "tab_tools", show=False, priority=True),
+        Binding("tab", "next_tab", "Next tab", priority=True),
+        Binding("shift+tab", "previous_tab", "Previous tab", priority=True),
+        Binding("/", "focus_prompt", "Command"),
+        Binding("?", "show_help", "Help"),
     ]
 
     def __init__(self, session=None, context: str | None = None) -> None:
@@ -104,33 +129,61 @@ class AgentApp(App[None]):
         self.current_thread: str = ""
         self.cluster_fp: str = ""
         self.last_result: dict = {}
+        self.findings: dict[str, object] = {}
+        self.selected_findings: set[str] = set()
+        self.namespace_filter = ""
+        self.include_healthy = False
+        self.sort_mode = 0
+        self.verbose = False
+        self._scanning = False
         self.run_started: float = 0.0
 
     # ---- layout ----------------------------------------------------------
     def compose(self) -> ComposeResult:
-        with Horizontal(id="body"):
-            with Vertical(id="left"):
-                yield Static("no cluster context", id="cluster")
+        yield Static("no cluster context", id="cluster")
+        with TabbedContent(initial="triage-tab", id="views"):
+            with TabPane("Triage", id="triage-tab"):
+                yield DataTable(id="findings", cursor_type="row")
+                yield Input(placeholder="Filter namespace (empty = all)", id="namespace-filter")
+            with TabPane("Run", id="run-tab"):
                 yield RichLog(id="timeline", wrap=True, markup=False, highlight=False)
                 yield Static("", id="rca")
+                yield Static("", id="budget")
+                yield Static("none pending", id="promotion-state")
+            with TabPane("Report", id="report-tab"):
+                yield RichLog(id="report-view", wrap=True, markup=False, highlight=False)
+                with TabbedContent(initial="patch-section", id="fix-tabs"):
+                    with TabPane("Patch", id="patch-section"):
+                        yield RichLog(id="fix-patch", wrap=True, markup=False, highlight=False)
+                    with TabPane("Commands", id="commands-section"):
+                        yield RichLog(id="fix-commands", wrap=True, markup=False, highlight=False)
+                    with TabPane("Verify", id="verify-section"):
+                        yield RichLog(id="fix-verify", wrap=True, markup=False, highlight=False)
+                    with TabPane("Rollback", id="rollback-section"):
+                        yield RichLog(id="fix-rollback", wrap=True, markup=False, highlight=False)
                 with Horizontal(id="fix-actions"):
                     yield Button("Copy fix", id="copy-fix")
                     yield Button("Save fix", id="save-fix")
-            with Vertical(id="right"):
-                yield Label("budget", classes="panel-title")
-                yield Static("", id="budget")
-                yield Label("evidence ledger", classes="panel-title")
+            with TabPane("Evidence", id="evidence-tab"):
                 yield DataTable(id="evidence", cursor_type="row")
-                yield Label("promotion", classes="panel-title")
-                yield Static("none pending", id="promotion-state")
+                yield RichLog(id="evidence-detail", wrap=True, markup=False, highlight=False)
+            with TabPane("Tools", id="tools-tab"):
+                yield DataTable(id="tools", cursor_type="row")
         yield Static("", id="status")
-        yield Input(placeholder="/diagnose default/api-6f9c crashloop  |  /help", id="prompt")
-        yield Footer()
+        yield Input(placeholder="/diagnose ns/kind/name symptom  |  /help", id="prompt")
+        yield Static("", id="key-hint")
 
     async def on_mount(self) -> None:
         table = self.query_one("#evidence", DataTable)
         table.add_columns("ID", "source", "excerpt", "cited")
-        self.query_one("#prompt", Input).focus()
+        findings = self.query_one("#findings", DataTable)
+        findings.add_columns(
+            "SEV", "NAMESPACE", "WORKLOAD", "ISSUE", "DETAIL", "COUNT", "STATE", "SEL"
+        )
+        tools = self.query_one("#tools", DataTable)
+        tools.add_columns("TIER", "NAME", "VERSION", "DESCRIPTION")
+        findings.focus()
+        self._footer_hint()
         if self.session is None:
             from evolv.tui.runner import Session
 
@@ -144,6 +197,7 @@ class AgentApp(App[None]):
                 return
             self.session = Session(context=ctx)
         self.run_worker(self._boot(), name="boot", exclusive=True)
+        self.set_interval(10, self.action_refresh_findings)
 
     async def _boot(self) -> None:
         try:
@@ -153,9 +207,148 @@ class AgentApp(App[None]):
             self._render_cluster()
             self._say(f"connected to {self.session.context} ({self.cluster_fp})")
             await self._load_pending_for_current()
+            await self.refresh_findings()
+            await self._render_tools()
         except Exception as exc:
             self._say(f"not connected: {exc}")
             self._render_cluster()
+
+    async def refresh_findings(self) -> None:
+        """Refresh deterministic findings; every object read goes through Runtime.fetch/GET."""
+        if not self.session or self.session._graph is None:
+            return
+        from evolv.scanner.scan import scan
+        from evolv.scanner.snapshot import triage_snapshot
+
+        if self._scanning:
+            return
+        self._scanning = True
+        table = self.query_one("#findings", DataTable)
+        cursor_key = (
+            table.coordinate_to_cell_key(table.cursor_coordinate).row_key
+            if table.row_count
+            else None
+        )
+        self._status("scanning namespaces via broker GET …")
+        try:
+            namespaces, token = [], None
+            while True:
+                query = "?limit=500" + (f"&continue={token}" if token else "")
+                listing = await self.session.runtime.fetch("/api/v1/namespaces" + query)
+                namespaces.extend(
+                    str((item.get("metadata") or {}).get("name") or "")
+                    for item in listing.get("items") or []
+                )
+                token = (listing.get("metadata") or {}).get("continue")
+                if not token:
+                    break
+            if self.namespace_filter:
+                namespaces = [n for n in namespaces if self.namespace_filter.lower() in n.lower()]
+            results = []
+            known = {book.signature for book in self.session.runtime.runbooks.all(self.cluster_fp)}
+            for namespace in namespaces:
+                snapshot = await triage_snapshot(self.session.runtime.fetch, namespace)
+                namespace_findings = scan(
+                    snapshot, self.cluster_fp, self.session.runtime.windows_for()
+                )
+                if self.include_healthy:
+                    from evolv.refs import ObjRef
+                    from evolv.scanner.model import Finding
+
+                    for kind, workloads in (
+                        ("Deployment", snapshot.deployments),
+                        ("StatefulSet", snapshot.statefulsets),
+                        ("DaemonSet", snapshot.daemonsets),
+                    ):
+                        for workload in workloads:
+                            desired = int(workload.get("replicas") or 0)
+                            if desired and int(workload.get("ready") or 0) >= desired:
+                                ref = ObjRef(
+                                    kind=kind,
+                                    name=workload["name"],
+                                    namespace=namespace,
+                                    uid=workload.get("uid", ""),
+                                )
+                                namespace_findings.append(
+                                    Finding.build(
+                                        cluster_fp=self.cluster_fp,
+                                        issue="healthy",
+                                        workload=ref,
+                                        detail=f"{desired}/{desired} Ready",
+                                        signature="healthy:Ready",
+                                    )
+                                )
+                for finding in namespace_findings:
+                    state = "known" if finding.signature in known else finding.state
+                    if self.last_result.get("signature") == finding.signature:
+                        state = "diagnosed"
+                    results.append(finding.model_copy(update={"state": state}))
+            rank = {"CRIT": 0, "WARN": 1, "INFO": 2}
+            if self.sort_mode == 1:
+                results.sort(key=lambda f: (f.namespace, f.workload.name, f.issue))
+            elif self.sort_mode == 2:
+                results.sort(key=lambda f: f.since)
+            else:
+                results.sort(
+                    key=lambda f: (rank[f.severity], f.since, f.namespace, f.workload.name)
+                )
+            total_findings = len(results)
+            self.findings = {finding.id: finding for finding in results}
+            table.clear()
+            for finding in results:
+                table.add_row(
+                    finding.severity,
+                    finding.namespace,
+                    f"{finding.workload.kind}/{finding.workload.name}",
+                    finding.issue,
+                    finding.detail,
+                    str(finding.count),
+                    finding.state,
+                    "✓" if finding.id in self.selected_findings else "",
+                    key=finding.id,
+                )
+            if cursor_key is not None and table.row_count:
+                try:
+                    table.move_cursor(row=table.get_row_index(cursor_key))
+                except Exception:
+                    table.move_cursor(row=0)
+            self._status(f"{total_findings} findings · refreshed just now · reads via broker GET")
+        except Exception as exc:
+            self._status(f"triage refresh failed: {exc}")
+        finally:
+            self._scanning = False
+
+    async def _render_tools(self) -> None:
+        if not self.session or not self.session._graph:
+            return
+        table = self.query_one("#tools", DataTable)
+        table.clear()
+        for tier, entries in (await self.session.runtime.catalog()).items():
+            for item in entries:
+                table.add_row(
+                    tier.upper(),
+                    item.get("name", ""),
+                    item.get("version", ""),
+                    item.get("description", ""),
+                )
+
+    @on(DataTable.RowSelected, "#findings")
+    async def on_finding_selected(self, event: DataTable.RowSelected) -> None:
+        finding = self.findings.get(str(event.row_key.value))
+        if finding is None:
+            return
+        selected = sorted(self.selected_findings)
+        related = [self.findings[key] for key in selected if key in self.findings]
+        if finding.id not in self.selected_findings:
+            related = [finding]
+        namespace = finding.namespace
+        targets = [f"{item.workload.kind.lower()}/{item.workload.name}" for item in related]
+        self._switch_tab("run-tab")
+        symptom = "Investigate findings: " + ", ".join(
+            f"{item.namespace}/{item.workload.kind}/{item.workload.name} ({item.issue})"
+            for item in related
+        )
+        await self.start_run(namespace=namespace, target=targets[0], symptom=symptom)
 
     async def on_unmount(self) -> None:
         """Close the session on every exit path: quit, Ctrl+C, or an exception.
@@ -230,10 +423,197 @@ class AgentApp(App[None]):
                 key=ev.get("id"),
             )
 
+    @on(DataTable.RowSelected, "#evidence")
+    def on_evidence_selected(self, event: DataTable.RowSelected) -> None:
+        evidence_id = str(event.row_key.value)
+        evidence = next(
+            (
+                item
+                for item in self.last_result.get("evidence") or []
+                if item.get("id") == evidence_id
+            ),
+            None,
+        )
+        detail = self.query_one("#evidence-detail", RichLog)
+        detail.clear()
+        if evidence is None:
+            return
+        detail.write(json.dumps(evidence, indent=2, ensure_ascii=False))
+
+    def _type_in_input(self, text: str) -> bool:
+        if isinstance(self.focused, Input):
+            self.focused.insert_text_at_cursor(text)
+            return True
+        return False
+
+    def _numeric_tab(self, key: str, tab: str) -> None:
+        if isinstance(self.focused, Input):
+            self.focused.insert_text_at_cursor(key)
+        else:
+            self._switch_tab(tab)
+
+    def action_tab_triage(self) -> None:
+        self._numeric_tab("1", "triage-tab")
+
+    def action_tab_run(self) -> None:
+        self._numeric_tab("2", "run-tab")
+
+    def action_tab_report(self) -> None:
+        self._numeric_tab("3", "report-tab")
+
+    def action_tab_evidence(self) -> None:
+        self._numeric_tab("4", "evidence-tab")
+
+    def action_tab_tools(self) -> None:
+        self._numeric_tab("5", "tools-tab")
+
+    def _footer_hint(self) -> None:
+        """Only advertise keys that work in the current view; never more than six."""
+        if not self.is_mounted:
+            return
+        active = self.query_one("#views", TabbedContent).active
+        hints = {
+            "triage-tab": (
+                "↑↓ move · Enter diagnose · Space select · n namespace · h healthy · ? help"
+            ),
+            "run-tab": "Tab next view · / command · ? help · Ctrl+Q quit",
+            "report-tab": "←→ Fix section · c copy · s save · r export · ? help",
+            "evidence-tab": "↑↓ move · Enter inspect · r refresh · Tab next · ? help",
+            "tools-tab": "↑↓ move · r refresh · Tab next · / command · ? help",
+        }
+        self.query_one("#key-hint", Static).update(
+            hints.get(active, "Tab switch view · / command · ? help")
+        )
+
+    def on_tabbed_content_tab_activated(self, event: TabbedContent.TabActivated) -> None:
+        self._footer_hint()
+
+    def _switch_tab(self, tab: str) -> None:
+        self.query_one("#views", TabbedContent).active = tab
+        focus_targets = {
+            "triage-tab": "#findings",
+            "run-tab": "#timeline",
+            "report-tab": "#report-view",
+            "evidence-tab": "#evidence",
+            "tools-tab": "#tools",
+        }
+        self.query_one(focus_targets[tab]).focus()
+        self._footer_hint()
+
+    def action_next_tab(self) -> None:
+        tabs = ["triage-tab", "run-tab", "report-tab", "evidence-tab", "tools-tab"]
+        active = self.query_one("#views", TabbedContent).active
+        self._switch_tab(tabs[(tabs.index(active) + 1) % len(tabs)])
+
+    def action_previous_tab(self) -> None:
+        tabs = ["triage-tab", "run-tab", "report-tab", "evidence-tab", "tools-tab"]
+        active = self.query_one("#views", TabbedContent).active
+        self._switch_tab(tabs[(tabs.index(active) - 1) % len(tabs)])
+
+    def action_focus_filter(self) -> None:
+        if self._type_in_input("n"):
+            return
+        self._switch_tab("triage-tab")
+        self.query_one("#namespace-filter", Input).focus()
+
+    async def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "namespace-filter":
+            self.namespace_filter = event.value.strip()
+            await self.refresh_findings()
+            self.query_one("#findings", DataTable).focus()
+
+    async def action_refresh_findings(self) -> None:
+        await self.refresh_findings()
+
+    def action_toggle_healthy(self) -> None:
+        if self._type_in_input("h"):
+            return
+        self.include_healthy = not self.include_healthy
+        self.run_worker(self.refresh_findings(), name="triage-refresh")
+
+    def action_cycle_sort(self) -> None:
+        if self._type_in_input("o"):
+            return
+        self.sort_mode = (self.sort_mode + 1) % 3
+        self.run_worker(self.refresh_findings(), name="triage-refresh")
+
+    def action_select_finding(self) -> None:
+        table = self.query_one("#findings", DataTable)
+        if not table.row_count:
+            return
+        key = str(table.coordinate_to_cell_key(table.cursor_coordinate).row_key.value)
+        if key in self.selected_findings:
+            self.selected_findings.remove(key)
+        else:
+            self.selected_findings.add(key)
+        finding = self.findings.get(key)
+        if finding:
+            self._status(
+                f"{len(self.selected_findings)} selected · "
+                f"{finding.namespace}/{finding.workload.name}"
+            )
+
+    def render_report(self) -> None:
+        from evolv.report.markdown import render
+
+        rca = (self.last_result or {}).get("rca") or {}
+        report = self.query_one("#report-view", RichLog)
+        report.clear()
+        if rca:
+            report.write(
+                render(
+                    rca,
+                    self.last_result.get("evidence") or [],
+                    self.session.context,
+                    self.cluster_fp,
+                    self.last_result.get("symptom", ""),
+                )
+            )
+        else:
+            report.write("No completed report yet. Diagnose a finding from Triage.")
+        fix = self._validated_fix() or {}
+        target = fix.get("target") or {}
+        values = {
+            "patch-section": (
+                f"{target.get('kind', '')}/{target.get('name', '')} · resourceVersion "
+                f"{target.get('resource_version', '?')}\n" + self._patch_content(fix)
+            ),
+            "commands-section": "\n".join(
+                fix.get("operator_steps")
+                or [fix.get("dry_run_command") or "Patch is proposed only; no command is executed."]
+            ),
+            "verify-section": "\n".join(fix.get("verify") or ["No verification steps"]),
+            "rollback-section": "\n".join(fix.get("rollback") or ["No rollback steps"]),
+        }
+        for section, value in values.items():
+            log_id = {
+                "patch-section": "fix-patch",
+                "commands-section": "fix-commands",
+                "verify-section": "fix-verify",
+                "rollback-section": "fix-rollback",
+            }[section]
+            log = self.query_one(f"#{log_id}", RichLog)
+            log.clear()
+            log.write(
+                value if fix else "No validated fix proposal; nothing can be copied or saved."
+            )
+        self._render_fix_actions()
+
     def _validated_fix(self) -> dict | None:
         """Only finalized, explicitly validated graph proposals may leave the TUI."""
         fix = (self.last_result or {}).get("fix")
         return fix if isinstance(fix, dict) and fix.get("validated") is True else None
+
+    @staticmethod
+    def _patch_content(fix: dict) -> str:
+        return fix.get("diff") or (
+            json.dumps(fix.get("patch") or fix.get("new_manifest"), indent=2)
+            if fix.get("patch") is not None or fix.get("new_manifest") is not None
+            else fix.get("detail")
+            or fix.get("operator_action")
+            or fix.get("derivation")
+            or "No patch; review operator steps."
+        )
 
     def _render_fix_actions(self) -> None:
         self.query_one("#fix-actions", Horizontal).display = self._validated_fix() is not None
@@ -258,11 +638,83 @@ class AgentApp(App[None]):
             lines.append(f"proposed fix (not executed): {fix['description']}")
         panel.update(Text("\n".join(lines)))
 
+    def _active_fix_section(self) -> tuple[str, str]:
+        fix = self._validated_fix() or {}
+        section = self.query_one("#fix-tabs", TabbedContent).active
+        if section == "patch-section":
+            text = self._patch_content(fix)
+        elif section == "commands-section":
+            text = "\n".join(
+                fix.get("operator_steps") or [fix.get("dry_run_command") or "No operator command"]
+            )
+        elif section == "verify-section":
+            text = "\n".join(fix.get("verify") or ["No verification steps"])
+        else:
+            text = "\n".join(fix.get("rollback") or ["No rollback steps"])
+        return section.removesuffix("-section"), text
+
+    def _cycle_fix_section(self, direction: int) -> None:
+        tabs = ["patch-section", "commands-section", "verify-section", "rollback-section"]
+        view = self.query_one("#fix-tabs", TabbedContent)
+        view.active = tabs[(tabs.index(view.active) + direction) % len(tabs)]
+        self._footer_hint()
+
+    def action_previous_fix_section(self) -> None:
+        if isinstance(self.focused, Input):
+            self.focused.action_cursor_left()
+        elif self.query_one("#views", TabbedContent).active == "report-tab":
+            self._cycle_fix_section(-1)
+        else:
+            self.action_previous_tab()
+
+    def action_next_fix_section(self) -> None:
+        if isinstance(self.focused, Input):
+            self.focused.action_cursor_right()
+        elif self.query_one("#views", TabbedContent).active == "report-tab":
+            self._cycle_fix_section(1)
+        else:
+            self.action_next_tab()
+
+    def action_toggle_verbose(self) -> None:
+        if self._type_in_input("v"):
+            return
+        self.verbose = not self.verbose
+        self._status("debug raw model output " + ("enabled" if self.verbose else "disabled"))
+
+    async def action_quit_or_cancel(self) -> None:
+        if self.run_worker_ref is None:
+            self.exit()
+            return
+        choice = await self.push_screen_wait(
+            Chooser(
+                "A run is active. Cancel it and keep its checkpoint?",
+                [("Cancel run (checkpoint remains resumable)", "cancel"), ("Keep running", "stay")],
+            )
+        )
+        if choice == "cancel":
+            self.run_worker_ref.cancel()
+
+    async def action_escape_view(self) -> None:
+        if self.run_worker_ref is not None:
+            await self.action_quit_or_cancel()
+            return
+        self._switch_tab("triage-tab")
+        self.query_one("#findings", DataTable).focus()
+
     def action_focus_prompt(self) -> None:
-        self.query_one("#prompt", Input).focus()
+        prompt = self.query_one("#prompt", Input)
+        prompt.focus()
+        prompt.insert_text_at_cursor("/")
 
     def action_show_help(self) -> None:
-        self._say(HELP)
+        self._switch_tab("run-tab")
+        self._say(
+            "Keymap: Tab/Shift+Tab or 1–5 switch views; ↑/↓ move; Enter diagnose/inspect; "
+            "Space select; / opens commands; n namespace; h healthy; o sort; "
+            "←/→ Fix section; c copy and s save active Fix section; r refresh/export; "
+            "v debug output; Ctrl+P palette; Esc back/confirm cancel; q quit or confirm cancel; "
+            "Ctrl+Q quit; Ctrl+C copies and never cancels."
+        )
 
     def action_refresh_evidence(self) -> None:
         self.render_evidence()
@@ -273,12 +725,14 @@ class AgentApp(App[None]):
         if fix is None:
             self._say("no validated fix to copy")
             return
+        _, content = self._active_fix_section()
         try:
-            self.copy_to_clipboard(json.dumps(fix, indent=2, sort_keys=True) + "\n")
+            self.copy_to_clipboard(content + "\n")
         except Exception as exc:
-            self._say(f"fix not copied: {exc}")
+            self._say(f"clipboard unavailable ({exc}); saving the validated Fix section instead")
+            self._save_fix()
             return
-        self._say("validated fix copied to clipboard; it was not applied")
+        self._status("active validated Fix section copied; it was not applied")
 
     def action_save_fix(self) -> None:
         self._save_fix()
@@ -289,10 +743,11 @@ class AgentApp(App[None]):
             self._say("no validated fix to save")
             return
         home = self.session.settings.home if self.session else Path.home() / ".evolv"
-        filename = f"{self.current_thread.replace(':', '-') or 'last-run'}.fix.json"
+        section, content = self._active_fix_section()
+        filename = f"{self.current_thread.replace(':', '-') or 'last-run'}.fix-{section}.txt"
         target = Path(path).expanduser() if path else Path(home) / "fixes" / filename
         try:
-            content = json.dumps(fix, indent=2, sort_keys=True) + "\n"
+            content = content + "\n"
             target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as stream:
@@ -342,6 +797,7 @@ class AgentApp(App[None]):
         if handler is None:
             self._say(f"unknown command /{cmd}; try /help")
             return
+        self._switch_tab("run-tab")
         await handler(args)
 
     async def cmd_help(self, args: list[str]) -> None:
@@ -365,6 +821,7 @@ class AgentApp(App[None]):
             return
         if not self.cluster_fp:
             self.cluster_fp = await self.session.fingerprint()
+        self._switch_tab("run-tab")
         self.session.new_thread(self.cluster_fp)
         self.current_thread = self.session.thread_id
         self.last_result = {}
@@ -381,7 +838,15 @@ class AgentApp(App[None]):
         tier = self.session.runtime.policy.for_context(self.session.context).tier
 
         def on_event(node: str) -> None:
-            self.stream.add(f"[{node}]\n")
+            labels = {
+                "triage_and_plan": "Reading cluster evidence",
+                "execute_tools": "Checking targeted evidence",
+                "validate_findings": "Validating citations and findings",
+                "propose_fix": "Validating proposed fix against live state",
+                "reflect": "Checking report completeness",
+                "report": "Building report",
+            }
+            self.stream.add((labels.get(node) or "Investigation step completed") + "\n")
             self.stream.flush(self._flush_stream)
 
         try:
@@ -404,8 +869,9 @@ class AgentApp(App[None]):
         await self._after_run(result)
 
     def _on_text(self, text: str) -> None:
-        self.stream.add(text)
-        self.stream.flush(self._flush_stream)
+        """Raw model tokens are available only after an explicit debug-mode opt-in."""
+        if self.verbose:
+            self.query_one("#timeline", RichLog).write(text)
 
     def _flush_stream(self, text: str) -> None:
         log = self.query_one("#timeline", RichLog)
@@ -425,7 +891,8 @@ class AgentApp(App[None]):
         if payload:
             self.pending_promotion = payload
             self.query_one("#promotion-state", Static).update(
-                f"awaiting review: {payload.get('tool', '?')} (y/n/e/d)"
+                f"awaiting review: {payload.get('tool', '?')} "
+                "(a approve · e edit · r reject · d defer)"
             )
             self._status("promotion awaiting review")
             await self.review_promotion(payload)
@@ -438,7 +905,9 @@ class AgentApp(App[None]):
                         self._say(f"runbook #{rb_id} recorded for this signature")
                 except Exception as exc:
                     self._say(f"runbook not recorded: {exc}")
+            self.render_report()
             self._status("done: " + (rca.get("status") or "no rca"))
+            self._switch_tab("report-tab")
 
     async def review_promotion(self, payload: dict) -> None:
         decision = await self.push_screen_wait(PromotionModal(payload))
@@ -735,11 +1204,17 @@ class AgentApp(App[None]):
         self._say(HELP)
 
     async def action_refresh_panels(self) -> None:
+        active = self.query_one("#views", TabbedContent).active
+        if active == "report-tab":
+            await self.cmd_report([])
+            return
+        await self.refresh_findings()
         if self.session and self.session._graph is not None and self.current_thread:
             self.last_result = await self.session.state(self.current_thread)
         self.render_evidence()
         self.render_rca()
         self._render_budget()
+        await self._render_tools()
 
 
 async def run_async(context: str | None) -> None:
