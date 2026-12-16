@@ -19,7 +19,7 @@ from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.command import SimpleProvider
+from textual.command import CommandListItem, SimpleProvider
 from textual.containers import Horizontal
 from textual.widgets import (
     Button,
@@ -31,6 +31,7 @@ from textual.widgets import (
     TabPane,
 )
 
+from evolv.scanner.model import Finding
 from evolv.tui.modals import Chooser, PromotionModal
 from evolv.tui.stream import StreamBuffer
 
@@ -59,7 +60,7 @@ class AgentCommands(SimpleProvider):
 
     def __init__(self, screen, match_style=None) -> None:
         app = screen.app
-        commands = [
+        commands: list[CommandListItem] = [
             ("Focus command input", app.action_focus_prompt, "Enter a diagnosis or slash command"),
             ("Show help", app.action_show_help, "List console commands"),
             (
@@ -131,7 +132,7 @@ class AgentApp(App[None]):
         self.current_thread: str = ""
         self.cluster_fp: str = ""
         self.last_result: dict = {}
-        self.findings: dict[str, object] = {}
+        self.findings: dict[str, Finding] = {}
         self.selected_findings: set[str] = set()
         self.namespace_filter = ""
         self.include_healthy = False
@@ -246,7 +247,7 @@ class AgentApp(App[None]):
                     break
             if self.namespace_filter:
                 namespaces = [n for n in namespaces if self.namespace_filter.lower() in n.lower()]
-            results = []
+            results: list[Finding] = []
             known = {book.signature for book in self.session.runtime.runbooks.all(self.cluster_fp)}
             for namespace in namespaces:
                 snapshot = await triage_snapshot(self.session.runtime.fetch, namespace)
@@ -572,7 +573,7 @@ class AgentApp(App[None]):
                 render(
                     rca,
                     self.last_result.get("evidence") or [],
-                    self.session.context,
+                    self.session.context if self.session else "",
                     self.cluster_fp,
                     self.last_result.get("symptom", ""),
                 )

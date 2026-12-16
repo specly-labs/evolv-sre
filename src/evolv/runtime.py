@@ -202,9 +202,13 @@ class Runtime:
             result = None
             try:
                 result = await run_script(spec, Path(td))
+                return {
+                    "exit_code": result.exit_code,
+                    "stdout": result.stdout,
+                    "stderr": result.stderr,
+                }
             finally:
                 self.meter.sandbox(name, result.exit_code if result is not None else None)
-        return {"exit_code": result.exit_code, "stdout": result.stdout, "stderr": result.stderr}
 
     async def run_sandbox(self, code: str) -> Any:
         import tempfile
