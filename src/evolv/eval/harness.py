@@ -122,6 +122,9 @@ class Caps:
     # Every request states how much the model may write back. Without it the completion
     # is unbounded and the money caps cannot be enforced before the call.
     max_output_tokens: int = 4096
+    # Which allowance table an A/B run uses. `per-kind` is the shipped default and is
+    # unchanged by the flag: choosing the uniform profile is an explicit experiment.
+    allowance_profile: str = "per-kind"
 
 
 def cost_usd(

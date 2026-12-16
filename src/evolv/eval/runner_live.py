@@ -180,8 +180,16 @@ def parse_caps(text: str) -> Caps:
         name = name.strip()
         if not hasattr(caps, name):
             raise Refused(f"unknown cap {name!r}; known: {sorted(vars(caps))}")
+        current = getattr(caps, name)
+        if isinstance(current, str):
+            from evolv.graph.limits import PROFILES
+
+            if value not in PROFILES and value != "per-kind":
+                raise Refused(f"allowance profile {value!r}; known: per-kind, {sorted(PROFILES)}")
+            setattr(caps, name, value)
+            continue
         try:
-            setattr(caps, name, type(getattr(caps, name))(value))
+            setattr(caps, name, type(current)(value))
         except ValueError as exc:
             raise Refused(f"cap {name} is not a number: {value!r}") from exc
     return caps

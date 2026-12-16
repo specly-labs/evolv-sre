@@ -258,7 +258,8 @@ class Runtime:
         check_egress(pol.llm_egress)
         # Read before the client is built: it is both what the request carries and what
         # the pre-call bound prices, so it must not depend on whether the client exists.
-        limit = limits.for_kind(key)
+        profile = getattr(getattr(self.meter, "caps", None), "allowance_profile", "per-kind")
+        limit = limits.for_kind(key, profile)
         # The session may tighten a kind's allowance, never widen it past the cap.
         capped = getattr(getattr(self.meter, "caps", None), "max_output_tokens", None)
         allowance = (
