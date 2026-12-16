@@ -178,12 +178,20 @@ class Meter(RuntimeMeter):
         self, node: str, prompt_tokens: int, completion_tokens: int, reasoning_tokens: int = 0
     ) -> None:
         """Keep what one call cost, where it came from, and how much of it was thinking."""
+        from evolv.eval.pricing import rate_for
+
+        rate = rate_for(self.model)
+        usd = cost_usd(self.model, prompt_tokens, completion_tokens, local=self.local) or 0.0
         self.calls.append(
             {
                 "node": node,
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
                 "reasoning_tokens": reasoning_tokens,
+                # The call's own price, at the rate named beside it: a record's usd is
+                # the sum of these, so a reader can recompute it instead of trusting it.
+                "usd": round(usd, 9),
+                "priced_with": rate.describe() if rate else "unpriced",
             }
         )
         entry = self.by_node.setdefault(
@@ -264,10 +272,31 @@ class Meter(RuntimeMeter):
         return self._usd
 
     def llm(self, messages: Any, response: Any) -> None:
-        """The runtime's accounting, plus the cap check."""
-        before = self.tokens
+        """The runtime's accounting, plus the cap check.
+
+        Input and output are passed separately: charging the delta as `add(0, delta)`
+        priced every prompt token at the output rate, which is why the archived 8x1
+        spend could not be reproduced from its own token counts.
+        """
+        before_prompt, before_completion = self.prompt_tokens, self.completion_tokens
         super().llm(messages, response)
-        self.add(0, self.tokens - before) if self.tokens > before else None
+        prompt = self.prompt_tokens - before_prompt
+        completion = self.completion_tokens - before_completion
+        if prompt or completion:
+            self.add(prompt, completion)
+
+
+def _totals(meter: Any) -> dict:
+    """Per-run token totals and the rate, summed from the calls the run recorded."""
+    from evolv.eval.pricing import rate_for
+
+    rate = rate_for(meter.model)
+    return {
+        "prompt_tokens": sum(int(c.get("prompt_tokens") or 0) for c in meter.calls),
+        "completion_tokens": sum(int(c.get("completion_tokens") or 0) for c in meter.calls),
+        "reasoning_tokens": sum(int(c.get("reasoning_tokens") or 0) for c in meter.calls),
+        "priced_with": rate.describe() if rate else "unpriced",
+    }
 
 
 @dataclass
@@ -297,6 +326,12 @@ class RunRecord:
     requests: int = 0
     retries: int = 0
     output_truncated: bool = False
+    # Totals a dashboard can be compared with, summed from `calls` so the two cannot
+    # disagree, and the rate every `usd` in this record was computed at.
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    reasoning_tokens: int = 0
+    priced_with: str = ""
     # What the run proposed, and what a server said about it. Without these a pass cannot
     # be reviewed after the terminal has scrolled: `1/1` says the predicates held, not how.
     fix: dict = field(default_factory=dict)
@@ -380,6 +415,7 @@ def run_scenario(
         # not a record — it made smoke A look like a run that did nothing.
         progress = progress or {}
         return RunRecord(
+            **_totals(meter),
             scenario=scenario,
             attempt=attempt,
             model=meter.model,
@@ -401,6 +437,7 @@ def run_scenario(
             held_out=scenario in held_out(),
         )
     return RunRecord(
+        **_totals(meter),
         scenario=scenario,
         attempt=attempt,
         model=meter.model,

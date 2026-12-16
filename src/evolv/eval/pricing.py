@@ -13,6 +13,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# Where the published rates live, for the entries that come from the library rather than
+# from an invoice. An override carries its own note and deliberately no URL: an invoice
+# is not a web page, and inventing a link would make the provenance look stronger.
+GENAI_PRICES_URL = "https://github.com/pydantic/genai-prices"
+
 # Where an invoice disagrees with the published table, the invoice wins: it is what was
 # actually charged. Each entry carries the date it was read, so it can be re-checked.
 OVERRIDES: dict[str, tuple[float, float, str]] = {
@@ -28,6 +33,7 @@ class Rate:
     output_per_m: float
     source: str
     as_of: str = ""
+    url: str = ""
 
     def describe(self) -> str:
         date = f", as of {self.as_of}" if self.as_of else ""
@@ -38,7 +44,7 @@ def rate_for(model: str) -> Rate | None:
     """The rate for a model, or None when nothing knows it."""
     if model in OVERRIDES:
         inp, out, note = OVERRIDES[model]
-        return Rate(inp, out, note, "2026-09-22")
+        return Rate(inp, out, note, "2026-09-22", "")
     try:
         from genai_prices import Usage, calc_price
 
@@ -46,7 +52,9 @@ def rate_for(model: str) -> Rate | None:
         price = calc_price(Usage(input_tokens=1_000_000, output_tokens=1_000_000), model_ref=model)
     except Exception:
         return None
-    return Rate(float(price.input_price), float(price.output_price), "genai-prices")
+    return Rate(
+        float(price.input_price), float(price.output_price), "genai-prices", url=GENAI_PRICES_URL
+    )
 
 
 def cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float | None:
