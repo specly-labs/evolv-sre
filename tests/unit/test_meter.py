@@ -54,6 +54,6 @@ def test_one_tool_call_is_one_metered_tool_call():
     m = Meter(run_id="r")
     m.tool("pods_list")
     m.sandbox("list_network_policies", 0)
-    assert (m.tool_calls, m.sandbox_runs) == (2, 1), "a sandbox run is a call too"
+    assert (m.tool_calls, m.sandbox_runs) == (2, 1), "sandbox execution is included in calls"
     kinds = [e["kind"] for e in m.events]
-    assert kinds == ["tool", "sandbox"], "the meter keeps its own record of what happened"
+    assert kinds == ["tool", "sandbox"], "the meter records tools and sandbox runs"
