@@ -99,6 +99,19 @@ def test_calls_and_retries_are_per_run_not_session_cumulative():
     assert two.retries == 1, "one request produced no itemised call"
 
 
+def test_steps_come_from_the_run_not_the_last_node_delta():
+    m = meter()
+    record = run_scenario(
+        "03",
+        1,
+        meter=m,
+        run=lambda: {"steps": 1, "rca": {"status": "conclusive", "root_cause": {"cls": "x"}}},
+        cleanup=lambda: None,
+        progress={"steps": 7, "node": "report"},
+    )
+    assert record.steps == 7
+
+
 def test_an_empty_run_has_empty_diagnostics_rather_than_missing_keys():
     m = meter()
     record = run_scenario(

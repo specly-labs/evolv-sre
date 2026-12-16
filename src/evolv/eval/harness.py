@@ -501,7 +501,9 @@ def run_scenario(
         model=meter.model,
         tokens=tokens,
         usd=round(usd, 6),
-        steps=int(out.get("steps", 0) or 0),
+        # `out["steps"]` is the last node's delta (always 1); the run's own count is the
+        # cumulative one the stream kept.
+        steps=int((progress or {}).get("steps") or out.get("steps") or 0),
         status=str((out.get("rca") or {}).get("status", "unknown")),
         category=str((out.get("rca") or {}).get("root_cause", {}).get("cls", "unknown")),
         spent_usd=round(usd, 6),
