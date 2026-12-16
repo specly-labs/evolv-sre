@@ -189,6 +189,41 @@ def test_evidence_enter_shows_full_selected_record():
     asyncio.run(check())
 
 
+def test_findings_table_caps_rows_and_reports_truncation(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    from evolv.scanner.snapshot import Snapshot
+
+    async def check():
+        app = _app()
+        app.cluster_fp = "cluster"
+        app._boot = lambda: asyncio.sleep(0)
+        app.session.runtime.fetch = AsyncMock(
+            return_value={"items": [{"metadata": {"name": "ns"}}]}
+        )
+        findings = [
+            Finding.build(
+                cluster_fp="c",
+                issue="crash_oom",
+                workload=ObjRef(kind="Deployment", name=f"api-{i}", namespace="ns"),
+                detail="OOM",
+                signature=str(i),
+            )
+            for i in range(501)
+        ]
+        monkeypatch.setattr(
+            "evolv.scanner.snapshot.triage_snapshot", AsyncMock(return_value=Snapshot("ns"))
+        )
+        monkeypatch.setattr("evolv.scanner.scan.scan", lambda *args: findings)
+        async with app.run_test():
+            await app.refresh_findings()
+            assert app.query_one("#findings").row_count == 500
+            assert "showing 500 of 501" in str(app.query_one("#status").content)
+
+    asyncio.run(check())
+
+
 def test_operator_action_is_visible_in_patch_section():
     app = _app()
     fix = {

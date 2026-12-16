@@ -34,6 +34,8 @@ from textual.widgets import (
 from evolv.tui.modals import Chooser, PromotionModal
 from evolv.tui.stream import StreamBuffer
 
+MAX_FINDING_ROWS = 500
+
 HELP = """commands
   /diagnose <ns[/kind/name]> [symptom]  start a run
   /context [name]     show or switch cluster context
@@ -293,6 +295,7 @@ class AgentApp(App[None]):
                     key=lambda f: (rank[f.severity], f.since, f.namespace, f.workload.name)
                 )
             total_findings = len(results)
+            results = results[:MAX_FINDING_ROWS]
             self.findings = {finding.id: finding for finding in results}
             table.clear()
             for finding in results:
@@ -312,7 +315,12 @@ class AgentApp(App[None]):
                     table.move_cursor(row=table.get_row_index(cursor_key))
                 except Exception:
                     table.move_cursor(row=0)
-            self._status(f"{total_findings} findings · refreshed just now · reads via broker GET")
+            label = (
+                f"showing {len(results)} of {total_findings} findings"
+                if total_findings > len(results)
+                else f"{len(results)} findings"
+            )
+            self._status(f"{label} · refreshed just now · reads via broker GET")
         except Exception as exc:
             self._status(f"triage refresh failed: {exc}")
         finally:
