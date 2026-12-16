@@ -224,6 +224,21 @@ def test_findings_table_caps_rows_and_reports_truncation(monkeypatch):
     asyncio.run(check())
 
 
+def test_command_input_accepts_letters_used_by_shortcuts():
+    async def check():
+        app = _app()
+        async with app.run_test() as pilot:
+            await pilot.press("/")
+            await pilot.press(
+                *["space" if key == " " else key for key in "diagnose ns/qrs-crashloop"]
+            )
+            assert app.query_one("#prompt").value == "/diagnose ns/qrs-crashloop"
+
+    import asyncio
+
+    asyncio.run(check())
+
+
 def test_operator_action_is_visible_in_patch_section():
     app = _app()
     fix = {
