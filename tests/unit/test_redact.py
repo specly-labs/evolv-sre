@@ -77,6 +77,16 @@ def test_patterns():
     assert "[REDACTED:" in redact_text("password=hunter2")
 
 
+def test_pattern_guards_keep_boundary_credentials_redacted():
+    bearer = "Bearer " + "a" * 12
+    gcp = "AIza" + "A" * 35
+    pem = "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----"
+    assert bearer not in redact_text(bearer)
+    assert gcp not in redact_text(gcp)
+    assert "abc" not in redact_text(pem)
+    assert "password=abcdef" not in redact_text("password=abcdef")
+
+
 def test_configmap_data_redacted():
     out = redact_object({"kind": "ConfigMap", "data": {"db.host": "db.internal"}})
     assert out["data"]["db.host"].startswith("[REDACTED:configmap:")
