@@ -11,6 +11,7 @@ gate does not change when it does, because it asks the proposal to validate itse
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -115,7 +116,7 @@ def _action_from_rca(rca: dict) -> FixProposal | None:
 def validate_proposal(
     proposal: FixProposal | None,
     evidence_ids: set[str],
-    evidence: list[dict] | None = None,
+    evidence: Sequence[Mapping[str, Any]] | None = None,
 ) -> list[str]:
     """Reasons a proposal cannot carry a conclusive verdict. Empty means it can."""
     if proposal is None:
