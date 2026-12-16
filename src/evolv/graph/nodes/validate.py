@@ -48,15 +48,15 @@ def make_validate(deps: Any):
         )
         rca = await deps.llm_json(prompt, state, key="rca")
         evidence = state.get("evidence", [])
+        budget = dict(state["budget"])
+        exhausted = budget_exhausted({**budget, "steps": state.get("steps", 0)})
         # One retry, with a fixed template, when the class ignores the triage prior. The
         # prior is deterministic and already in the snapshot, so a model that names a
         # different class without citing anything for it gets a second, narrower ask.
         windows = deps.windows_for(state.get("context"))
         prior = arbitration.prior_for(state.get("triage"), windows)
         verdict = arbitration.arbitrate_snapshot(rca, evidence, state.get("triage"), windows)
-        if verdict.reason and not budget_exhausted(
-            {**dict(state["budget"]), "steps": state.get("steps", 0)}
-        ):
+        if verdict.reason and not exhausted:
             retry = f"{prompt}\n\n{verdict.retry_prompt}"
             rca = await deps.llm_json(retry, state, key="correction")
             verdict = arbitration.arbitrate_snapshot(rca, evidence, state.get("triage"), windows)
@@ -67,8 +67,6 @@ def make_validate(deps: Any):
         calls, dropped = questions_mod.to_calls(rca.get("open_questions") or [], evidence)
         open_questions = [q.get("question") for q in rca.get("open_questions") or [] if q]
         rca["dropped_questions"] = dropped
-        budget = dict(state["budget"])
-        exhausted = budget_exhausted({**budget, "steps": state.get("steps", 0)})
         rca["answerable_questions"] = len(calls)
         # The loop decision belongs here: it decides routing, not the verdict.
         if calls:

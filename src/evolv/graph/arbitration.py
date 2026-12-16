@@ -12,9 +12,13 @@ that names a symptom as the cause sends the operator to the wrong object.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from evolv.graph.triage import TAXONOMY
+from evolv.scanner.classify import Windows
+from evolv.scanner.snapshot import Snapshot
 
 # Cause -> the classes it can present as. A row here says "this symptom does not settle
 # the cause": `rollout_stuck` and empty endpoints are what an image pull failure, an
@@ -84,7 +88,7 @@ def _best(pairs: list[tuple[str, str]]) -> str:
     return min(ranked)[1] if ranked else ""
 
 
-def triage_prior(findings: list) -> str:
+def triage_prior(findings: Sequence[Any]) -> str:
     """The highest-priority class the scanner found, or "" when it found nothing."""
     return _best([(f.issue, f.severity) for f in findings if getattr(f, "issue", "")])
 
@@ -94,12 +98,12 @@ def mentions(text: str, cls: str) -> bool:
     return any(token in lowered for token in HALLMARK.get(cls, ())) or cls in lowered
 
 
-def contradicts(evidence: list[dict], cited: set[str], cls: str) -> bool:
+def contradicts(evidence: Sequence[Mapping[str, Any]], cited: set[str], cls: str) -> bool:
     """Whether the model engaged with the prior: a cited excerpt carrying its hallmark."""
     return any(mentions(e.get("excerpt") or "", cls) for e in evidence if e.get("id") in cited)
 
 
-def arbitrate(rca: dict, evidence: list[dict], findings: list) -> Verdict:
+def arbitrate(rca: dict, evidence: Sequence[Mapping[str, Any]], findings: Sequence[Any]) -> Verdict:
     """Compare the RCA class with the triage prior; name a retry prompt when they clash."""
     prior = triage_prior(findings)
     cls = str((rca.get("root_cause") or {}).get("cls") or "")
@@ -117,8 +121,10 @@ def arbitrate(rca: dict, evidence: list[dict], findings: list) -> Verdict:
     )
 
 
-def _pairs(snapshot: object, windows: object = None) -> list[tuple[str, str]]:
-    if snapshot is None or not hasattr(snapshot, "pods"):
+def _pairs(
+    snapshot: Snapshot | Mapping[str, Any] | None, windows: Windows | None = None
+) -> list[tuple[str, str]]:
+    if not isinstance(snapshot, Snapshot):
         return []
     from evolv.scanner.classify import DEFAULT_WINDOWS, matches
     from evolv.scanner.model import severity_for
@@ -129,13 +135,16 @@ def _pairs(snapshot: object, windows: object = None) -> list[tuple[str, str]]:
     ]
 
 
-def prior_for(snapshot: object, windows: object = None) -> str:
+def prior_for(snapshot: Snapshot | Mapping[str, Any] | None, windows: Windows | None = None) -> str:
     """The triage prior for a snapshot, using the same classifier the scanner uses."""
     return _best(_pairs(snapshot, windows))
 
 
 def arbitrate_snapshot(
-    rca: dict, evidence: list[dict], snapshot: object, windows: object = None
+    rca: dict,
+    evidence: Sequence[Mapping[str, Any]],
+    snapshot: Snapshot | Mapping[str, Any] | None,
+    windows: Windows | None = None,
 ) -> Verdict:
     """Arbitrate against a snapshot, the form the graph holds in state."""
     prior = prior_for(snapshot, windows)
