@@ -92,8 +92,32 @@ def test_cleanup_passes_the_verb_before_its_flags(monkeypatch):
     assert calls and all(a[0] == "delete" for a in calls), calls
 
 
-def test_cleanup_covers_every_namespace_a_file_creates():
-    created = {d["metadata"]["name"] for d in _docs() if d.get("kind") == "Namespace"}
+def test_cleanup_skips_sealed_manifests(monkeypatch):
+    deleted = []
+    monkeypatch.setattr(
+        chaos,
+        "_run",
+        lambda _ctx, _action, path: deleted.append(path.name),
+    )
+
+    class Done:
+        returncode = 0
+        stdout = stderr = ""
+
+    monkeypatch.setattr(chaos, "_kubectl", lambda *_args, **_kwargs: Done())
+    chaos.clean_chaos("ctx")
+    assert not any(name.startswith(("33_", "34_")) for name in deleted)
+
+
+def test_cleanup_covers_every_unsealed_namespace_a_file_creates():
+    import yaml
+
+    created = {
+        d["metadata"]["name"]
+        for path in chaos._unsealed_scenarios()
+        for d in yaml.safe_load_all(path.read_text())
+        if d and d.get("kind") == "Namespace"
+    }
     assert set(_namespaces()) == created, "a file may create several: cleaning one leaves the rest"
 
 

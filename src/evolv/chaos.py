@@ -56,7 +56,7 @@ def _namespaces() -> list[str]:
     import yaml
 
     names = []
-    for path in scenarios():
+    for path in _unsealed_scenarios():
         for doc in yaml.safe_load_all(path.read_text()):
             doc = doc or {}
             meta = doc.get("metadata") or {}
@@ -78,17 +78,17 @@ def _run(context: str, action: list[str], path: Path) -> ChaosStep:
     return ChaosStep(path.name, res.returncode == 0, (res.stderr or res.stdout).strip()[:300])
 
 
-def apply_chaos(context: str) -> list[ChaosStep]:
+def _unsealed_scenarios() -> list[Path]:
     sealed = {str(e["id"]) for e in expected() if e.get("sealed")}
-    return [
-        _run(context, ["apply"], path)
-        for path in scenarios()
-        if path.stem.split("_", 1)[0] not in sealed
-    ]
+    return [path for path in scenarios() if path.stem.split("_", 1)[0] not in sealed]
+
+
+def apply_chaos(context: str) -> list[ChaosStep]:
+    return [_run(context, ["apply"], path) for path in _unsealed_scenarios()]
 
 
 def clean_chaos(context: str) -> list[ChaosStep]:
-    steps = [_run(context, ["delete", "--ignore-not-found"], p) for p in scenarios()]
+    steps = [_run(context, ["delete", "--ignore-not-found"], p) for p in _unsealed_scenarios()]
     for ns in _namespaces():
         res = _kubectl(context, "delete", "namespace", ns, "--ignore-not-found")
         steps.append(ChaosStep(f"namespace {ns}", res.returncode == 0, res.stderr.strip()[:300]))
