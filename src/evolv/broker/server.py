@@ -66,11 +66,13 @@ class Broker:
         audit: AuditLog,
         run_id: str = "-",
         transport: httpx.AsyncBaseTransport | None = None,
+        meter: Any = None,
     ) -> None:
         self.cfg = cfg
         self.tokens = tokens
         self.audit = audit
         self.run_id = run_id
+        self.meter = meter
         self.limiter = RateLimiter(cfg.rate_per_second, cfg.burst)
         self._transport = transport
         self._http: httpx.AsyncClient | None = None
@@ -99,6 +101,8 @@ class Broker:
     async def handle(
         self, method: str, path: str, headers: dict[str, str], body: bytes, tool: str | None = None
     ) -> tuple[int, dict[str, str], bytes]:
+        if self.meter is not None:
+            self.meter.broker_request(method)
         if method != "GET":
             return self._deny(405, "only GET is allowed", path, tool, method)
         if self.cfg.socket_path is None:
@@ -244,8 +248,9 @@ def make_broker(
     audit: AuditLog,
     run_id: str = "-",
     transport: httpx.AsyncBaseTransport | None = None,
+    meter: Any = None,
 ) -> Broker:
-    return Broker(cfg, tokens, audit, run_id, transport)
+    return Broker(cfg, tokens, audit, run_id, transport, meter)
 
 
 def summarize(data: Any) -> Any:
