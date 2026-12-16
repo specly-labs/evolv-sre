@@ -151,26 +151,40 @@ def _job_subject(item: dict, target: ObjRef) -> bool:
 
 
 def _job_failed_condition(objects, target: ObjRef) -> bool:
-    return any(
-        (key.lower() in {"job", "jobs"} or obj.get("kind") == "Job")
-        and (obj.get("name") or (obj.get("metadata") or {}).get("name")) == target.name
-        and any(
-            c.get("type") == "Failed"
-            for c in obj.get("conditions") or (obj.get("status") or {}).get("conditions") or []
-        )
-        for key, obj in objects
-    )
+    for key, obj in objects:
+        if not isinstance(obj, dict):
+            continue
+        metadata = obj.get("metadata") or {}
+        name = obj.get("name") or metadata.get("name")
+        namespace = obj.get("namespace") or metadata.get("namespace")
+        status = obj.get("status")
+        status_conditions = status.get("conditions") if isinstance(status, dict) else []
+        conditions = obj.get("conditions") or status_conditions or []
+        if (
+            (key.lower() in {"job", "jobs"} or obj.get("kind") == "Job")
+            and name == target.name
+            and namespace == target.namespace
+            and any(c.get("type") == "Failed" and c.get("status") == "True" for c in conditions)
+        ):
+            return True
+    return False
 
 
 def _job_owned_failed_pod(objects, target: ObjRef) -> bool:
     for key, pod in objects:
+        if not isinstance(pod, dict):
+            continue
         if key.lower() not in {"pod", "pods", "items"} and pod.get("kind") != "Pod":
             continue
         metadata = pod.get("metadata") or {}
         name = pod.get("name") or metadata.get("name")
         owners = [pod.get("owner") or {}, *metadata.get("ownerReferences", [])]
-        if not name or not any(
-            owner.get("kind") == "Job" and owner.get("name") == target.name for owner in owners
+        if (
+            metadata.get("namespace") != target.namespace
+            or not name
+            or not any(
+                owner.get("kind") == "Job" and owner.get("name") == target.name for owner in owners
+            )
         ):
             continue
         terms = [pod.get("last_termination") or {}]
