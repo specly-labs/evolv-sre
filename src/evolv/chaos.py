@@ -79,7 +79,12 @@ def _run(context: str, action: list[str], path: Path) -> ChaosStep:
 
 
 def apply_chaos(context: str) -> list[ChaosStep]:
-    return [_run(context, ["apply"], p) for p in scenarios()]
+    sealed = {str(e["id"]) for e in expected() if e.get("sealed")}
+    return [
+        _run(context, ["apply"], path)
+        for path in scenarios()
+        if path.stem.split("_", 1)[0] not in sealed
+    ]
 
 
 def clean_chaos(context: str) -> list[ChaosStep]:

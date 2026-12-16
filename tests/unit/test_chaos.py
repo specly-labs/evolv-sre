@@ -1,5 +1,6 @@
 """Chaos fixtures against their ground truth: the eval set cannot drift silently."""
 
+import hashlib
 from pathlib import Path
 
 import yaml
@@ -50,6 +51,32 @@ def test_ground_truth_classes_come_from_the_taxonomy():
     assert sum(e["requires_tool"] for e in expected()) == 1, "only scenario 06 evolves a tool"
 
 
+def test_old_scanner_holdouts_are_not_clean():
+    from evolv.eval.harness import held_out
+
+    by_id = {str(e["id"]): e for e in expected()}
+    assert by_id["31"]["heldout_status"] == "consumed"
+    assert by_id["31"]["consumed_by"] == "job_failure"
+    assert by_id["32"]["heldout_status"] == "contaminated"
+    assert set(held_out("scanner_heldout")) == {"33", "34"}
+
+
+def test_sealed_manifests_match_ground_truth_hashes_and_have_no_fixtures():
+    for entry in expected():
+        if not entry.get("sealed"):
+            continue
+        manifest = next(CHAOS_DIR.glob(f"{entry['id']}_*.yaml"))
+        assert hashlib.sha256(manifest.read_bytes()).hexdigest() == entry["manifest_sha256"]
+        assert not (Path(__file__).parents[1] / "fixtures/scanner" / f"{entry['id']}.json").exists()
+
+
+def test_apply_skips_sealed_manifests(monkeypatch):
+    applied = []
+    monkeypatch.setattr(chaos, "_run", lambda _ctx, _action, path: applied.append(path.name))
+    chaos.apply_chaos("ctx")
+    assert not any(name.startswith(("33_", "34_")) for name in applied)
+
+
 def test_cleanup_passes_the_verb_before_its_flags(monkeypatch):
     """kubectl rejects flags before the verb: `delete --ignore-not-found -f -` is right."""
     calls = []
@@ -88,7 +115,18 @@ def test_target_labels_exist_on_the_workload_pods():
         ]
         assert pods, entry
         assert any(
-            (d["spec"]["template"]["metadata"].get("labels") or {}).get(key) == value for d in pods
+            (
+                (d.get("spec") or {}).get("template")
+                or (((d.get("spec") or {}).get("jobTemplate") or {}).get("spec") or {}).get(
+                    "template"
+                )
+                or {}
+            )
+            .get("metadata", {})
+            .get("labels", {})
+            .get(key)
+            == value
+            for d in pods
         ), entry
 
 

@@ -97,6 +97,12 @@ def make_plan(
     would reuse names every session, so a leftover from an interrupted run would collide
     with the next, and the agent would see the same names every time.
     """
+    from evolv.chaos import expected
+
+    sealed = {str(e["id"]) for e in expected() if e.get("sealed")}
+    blocked = sorted(set(map(str, scenarios)) & sealed)
+    if blocked:
+        raise Refused(f"sealed scenarios cannot be run: {', '.join(blocked)}")
     _, dirty = tree_state()
     if dirty and not allow_dirty:
         raise Refused(
