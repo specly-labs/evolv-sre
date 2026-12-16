@@ -303,6 +303,7 @@ def resolve_status(
     evidence: list[dict],
     budget: dict | None,
     fix: FixProposal | None,
+    prior: str = "",
 ) -> tuple[str, list[str]]:
     """The one place a status is decided. Pure, ordered, and complete.
 
@@ -329,6 +330,16 @@ def resolve_status(
     if budget.get("exhausted"):
         reasons.append("budget_exhausted")
         status = _lowest(status, "inconclusive")
+
+    # The triage class is a prior: naming a different one without citing anything that
+    # argues with it is silence, and silence cannot conclude (v3.1.1 §8.1).
+    cls = str((rca.get("root_cause") or {}).get("cls") or "")
+    if prior and cls and cls != prior:
+        from evolv.graph.arbitration import contradicts
+
+        if not contradicts(evidence, set(rca.get("evidence_ids") or []), prior):
+            reasons.append("class_disagrees_with_triage")
+            status = _lowest(status, "likely")
 
     # A fallback from a security refusal is not a fix: it cannot conclude.
     if rca.get("fix_refused_by_guardrail"):

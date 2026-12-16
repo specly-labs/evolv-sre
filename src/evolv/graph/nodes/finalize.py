@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from evolv.graph import arbitration
 from evolv.graph import fix as fix_mod
 from evolv.graph.nodes.propose import live_path, staleness
 from evolv.graph.state import AgentState, budget_exhausted
@@ -45,6 +46,7 @@ def make_finalize(deps: Any):
             state.get("evidence") or [],
             {"exhausted": bool(exhausted), "can_loop": False},
             fix_mod.proposal_from_state({**state, "fix": fix}),
+            prior=arbitration.prior_for(state.get("triage")),
         )
         rca["status"] = status
         rca["status_reasons"] = list(reasons)
