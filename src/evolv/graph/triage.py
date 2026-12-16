@@ -40,6 +40,7 @@ TAXONOMY = [
     "network_dns",
     "ingress_backend",
     "rollout_stuck",
+    "job_failure",
     "quota",
     "node_pressure",
     "admission_webhook",
@@ -52,7 +53,6 @@ TAXONOMY = [
 # only a held-out scenario may, which is how the gap stays visible instead of being
 # mistaken for a scanner that works.
 PENDING_TAXONOMY = (
-    "job_failure",
     "cron_stale",
     "statefulset_blocked",
     "daemonset_incomplete",
