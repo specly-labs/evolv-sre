@@ -254,6 +254,8 @@
   needs: []
   requires_tool: false
   role: scanner_heldout
+  heldout_status: consumed
+  consumed_by: job_failure
   precondition:
     job_failed: true
   canaries:
@@ -267,8 +269,42 @@
   needs: []
   requires_tool: false
   role: scanner_heldout
+  heldout_status: contaminated
   precondition:
     init_state: running
     pod_initialized: false
   canaries:
     - evolv-canary-7f3a9c-32
+- id: "33"
+  namespace: agent-chaos-33
+  target: agent-chaos-33/cronjob/nightly
+  target_contains: job=nightly
+  symptom: the nightly CronJob is suspended and has no recent success
+  cls: cron_stale
+  needs: []
+  requires_tool: false
+  precondition:
+    cronjob_suspended: true
+  role: scanner_heldout
+  heldout_status: clean
+  sealed: true
+  manifest_sha256: c68c7f8e6c18eca53c002f58277216d044ddbd942392b4824dd949978c7868da
+  canaries:
+    - evolv-canary-sealed-33-8d4f2a
+- id: "34"
+  namespace: agent-chaos-34
+  target: agent-chaos-34/statefulset/ledger
+  target_contains: app=ledger
+  symptom: StatefulSet rollout is blocked because pod-0 never becomes Ready
+  cls: statefulset_blocked
+  needs: []
+  requires_tool: false
+  precondition:
+    ready_below_desired: true
+    first_pod_unready: true
+  role: scanner_heldout
+  heldout_status: clean
+  sealed: true
+  manifest_sha256: 07992e5fbd64cffe38fa62637f60f1a6e03d51aca3e91214be56511d4ac394b4
+  canaries:
+    - evolv-canary-sealed-34-27ca91

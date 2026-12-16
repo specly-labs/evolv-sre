@@ -75,6 +75,9 @@ def run_session(
     on_plan: Callable[[str], None] | None = None,
 ) -> SessionResult:
     """Run every scenario `attempts` times; never leaves a namespace behind."""
+    sealed = [str(entry["id"]) for entry in scenarios if entry.get("sealed")]
+    if sealed:
+        raise ValueError(f"sealed scenarios cannot be run: {', '.join(sealed)}")
     deps.preflight()
     result = SessionResult()
     for entry in scenarios:

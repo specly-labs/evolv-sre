@@ -54,7 +54,12 @@ def held_out(role: str = "scanner_heldout") -> tuple[str, ...]:
     """
     from evolv.chaos import expected
 
-    return tuple(str(e["id"]) for e in expected() if e.get("role") == role)
+    return tuple(
+        str(e["id"])
+        for e in expected()
+        if e.get("role") == role
+        and (role != "scanner_heldout" or e.get("heldout_status") == "clean")
+    )
 
 
 MIN_RUNS = 5

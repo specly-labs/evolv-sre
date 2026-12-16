@@ -132,9 +132,8 @@ def test_the_summary_reports_pass_rate_steps_and_cost_and_labels_held_out():
 
 
 def test_held_out_scenarios_are_named():
-    # Two roles, because they hold out different things. 09 was tuned on; 10 has never
-    # been read by the agent; 31 and 32 were written after the classifier.
-    assert set(held_out("scanner_heldout")) == {"31", "32"}
+    # 31 was consumed by job_failure and 32 is contaminated; only sealed cases are clean.
+    assert set(held_out("scanner_heldout")) == {"33", "34"}
     assert set(held_out("agent_heldout")) == {"10"}
     assert set(held_out("tuning")) == {"09"}
 
