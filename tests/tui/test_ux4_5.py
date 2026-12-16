@@ -146,6 +146,19 @@ def test_slash_opens_command_input_with_slash_inserted():
     asyncio.run(check())
 
 
+def test_typing_after_slash_focus_preserves_the_prefix():
+    async def check():
+        app = _app()
+        async with app.run_test() as pilot:
+            await pilot.press("/")
+            await pilot.press("d")
+            assert app.query_one("#prompt").value == "/d"
+
+    import asyncio
+
+    asyncio.run(check())
+
+
 def test_evidence_enter_shows_full_selected_record():
     async def check():
         app = _app()
