@@ -705,6 +705,9 @@ class AgentApp(App[None]):
         prompt = self.query_one("#prompt", Input)
         prompt.focus()
         prompt.insert_text_at_cursor("/")
+        prompt.call_after_refresh(
+            lambda: setattr(prompt, "selection", type(prompt.selection).cursor(len(prompt.value)))
+        )
 
     def action_show_help(self) -> None:
         self._switch_tab("run-tab")
