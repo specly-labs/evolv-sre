@@ -27,6 +27,9 @@ dependencies = [
   "ruamel.yaml>=0.18,<1",
   "structlog>=24,<26",
   "genai-prices>=0.3.0",
+  # `config.load_env_file` reads a local .env so a credential can stay out of the shell
+  # history; pydantic-settings ships it transitively, and relying on that is fragile.
+  "python-dotenv>=1,<2",
 ]
 
 [project.scripts]
