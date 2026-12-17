@@ -18,6 +18,23 @@ from dataclasses import dataclass
 # is not a web page, and inventing a link would make the provenance look stronger.
 GENAI_PRICES_URL = "https://github.com/pydantic/genai-prices"
 
+# The hand table this project shipped before `afc2602`, kept only so a plan can show the
+# same worst case under both prices. Two numbers for one estimate is a review prompt:
+# if they differ by an order of magnitude, someone is about to be wrong about the cost.
+LEGACY: dict[str, tuple[float, float, str]] = {
+    "gpt-6-luna": (2.50, 10.00, "hand table, as of 2026-03-01, replaced by afc2602"),
+}
+
+
+def legacy_cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float | None:
+    """What the same tokens cost under the pre-afc2602 table, or None when unlisted."""
+    entry = LEGACY.get(model)
+    if entry is None:
+        return None
+    inp, out, _ = entry
+    return (prompt_tokens * inp + completion_tokens * out) / 1_000_000
+
+
 # Where an invoice disagrees with the published table, the invoice wins: it is what was
 # actually charged. Each entry carries the date it was read, so it can be re-checked.
 OVERRIDES: dict[str, tuple[float, float, str]] = {

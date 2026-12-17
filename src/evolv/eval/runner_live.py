@@ -37,6 +37,19 @@ class Plan:
     local: bool = False
     caps_defaulted: bool = False
 
+    def price_check(self) -> str:
+        """The worst case under both tables, so a wrong rate is visible before the run."""
+        from evolv.eval.pricing import legacy_cost_usd, rate_for
+
+        rate = rate_for(self.model)
+        if rate is None:
+            return "unpriced: every call will be refused before it is made"
+        now = rate.describe()
+        old = legacy_cost_usd(self.model, self.caps.session_tokens, 0)
+        if old is None:
+            return now
+        return f"{now}; {self.caps.session_tokens:,} session tokens = ${old:.2f} at the old table"
+
     def env_line(self) -> str:
         """What the run may see of the environment, by name only."""
         from evolv.eval.env import describe
@@ -56,6 +69,7 @@ class Plan:
             f"session_tokens={self.caps.session_tokens} session_usd={self.caps.session_usd:.2f}"
             + (" (token caps only: the endpoint is local and free)" if self.local else ""),
             f"worst case   ${self.worst_case_usd:.2f}",
+            f"price check  {self.price_check()}",
             f"dirty        {'yes' if self.dirty else 'no'}",
             self.env_line(),
             "addons       "
@@ -126,6 +140,11 @@ def make_plan(
         raise Refused("the per-run token cap must be positive")
     if not local and (caps.session_usd <= 0 or caps.run_usd <= 0):
         raise Refused("a paid model needs a positive money cap")
+    if not local and caps.run_usd > caps.session_usd:
+        raise Refused(
+            f"run_usd {caps.run_usd:.2f} exceeds session_usd {caps.session_usd:.2f}: "
+            "one run could not be paid for by the session it belongs to"
+        )
     if runs < 1:
         raise Refused("at least one run is required")
     if features is not None:
