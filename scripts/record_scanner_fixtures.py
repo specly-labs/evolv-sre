@@ -70,22 +70,30 @@ async def snapshot_for(ns: str) -> dict:
 
 def main() -> int:
     global SERVER_VERSION
+    only = {a.upper() for a in sys.argv[1:]}
+    sealed = {str(e["id"]).upper() for e in expected() if e.get("sealed")}
+    if only & sealed:
+        print(f"refusing to record sealed scenario(s): {', '.join(sorted(only & sealed))}")
+        return 2
     SERVER_VERSION = server_version(CONTEXT)
     print(f"server {SERVER_VERSION}, recorder v{RECORDER_VERSION}", flush=True)
-    # Anything a previous interrupted recording left behind goes first.
-    cleanup(CONTEXT, run_id=None)
     OUT.mkdir(parents=True, exist_ok=True)
     failures: list[str] = []
     # Optional ids on the command line: recording one scenario must not need the rest.
     only = {a.upper() for a in sys.argv[1:]}
     for entry in expected():
+        if entry.get("sealed"):
+            print(f"skip sealed scenario {entry['id']}", flush=True)
+            continue
         if only and str(entry["id"]).upper() not in only:
             continue
         sid = str(entry["id"])
         # Unique per invocation: a fixed name collides with a namespace the previous
         # run is still deleting, and the apply then lands nowhere.
-        ns = f"agent-chaos-{sid.lower()}-rec{int(time.time()) % 100000}"
-        manifests = [namespace_manifest(ns, "record"), *_stage(entry, ns, sid)]
+        stamp = int(time.time() * 1000)
+        run_id = f"scanner-{sid.lower()}-{stamp}"
+        ns = f"agent-chaos-{sid.lower()}-rec{stamp % 100000}"
+        manifests = [namespace_manifest(ns, run_id), *_stage(entry, ns, sid)]
         print(f"== {sid} {entry['cls']}", flush=True)
         try:
             apply(CONTEXT, manifests)
@@ -102,7 +110,7 @@ def main() -> int:
             failures.append(f"{sid}: {exc.detail}")
             continue
         finally:
-            cleanup(CONTEXT, run_id=None)
+            cleanup(CONTEXT, run_id=run_id)
         data["server_version"] = SERVER_VERSION
         data["recorder_version"] = RECORDER_VERSION
         text = json.dumps(data, indent=1, sort_keys=True)

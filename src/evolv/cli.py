@@ -253,6 +253,44 @@ def tools(
         raise typer.BadParameter("usage: tools [list|disable|rollback] --name X [--version V]")
 
 
+def _observe_only(context: str, sid: str) -> None:
+    """Stage one scenario, print its pods' facts on an interval, and clean up."""
+    import time
+    from pathlib import Path
+
+    from evolv.chaos import CHAOS_DIR
+    from evolv.chaos import expected as ground_truth
+    from evolv.eval import observe_only as watcher
+    from evolv.eval.session import Deps
+    from evolv.eval.stage import stage
+
+    by_id = {str(e["id"]): e for e in ground_truth()}
+    entry = by_id.get(sid)
+    if entry is None:
+        typer.echo(f"no such scenario: {sid}", err=True)
+        raise typer.Exit(EXIT_ERROR)
+    manifest = next((p for p in CHAOS_DIR.glob(f"{sid}_*.yaml")), None)
+    if manifest is None:
+        typer.echo(f"scenario {sid} has no manifest", err=True)
+        raise typer.Exit(EXIT_ERROR)
+    run_id = f"observe-{sid}-{int(time.time() * 1000)}"
+    namespace = f"agent-chaos-{sid}-obs{int(time.time() * 1000) % 100000}"
+    typer.echo(f"context       {context}")
+    typer.echo(f"scenario      {sid}  {entry.get('symptom', '')}")
+    typer.echo(f"namespace     {namespace}")
+    typer.echo(
+        f"precondition  poll timeout {Deps.precondition_timeout_s:.0f}s, interval 2s (unchanged)"
+    )
+    typer.echo(
+        f"watch         every {watcher.OBSERVE_INTERVAL_S:.0f}s, up to "
+        f"{watcher.OBSERVE_TIMEOUT_S:.0f}s, then cleanup"
+    )
+    typer.echo("model calls   none")
+    manifests = stage(Path(manifest), namespace=namespace, run_id=run_id)
+    watcher.observe(context, namespace, run_id, manifests)
+    typer.echo("cleaned up")
+
+
 @app.command()
 def live(
     context: str = typer.Option(None, "--context", "-c", help="the lab context"),
@@ -267,6 +305,12 @@ def live(
     caps: str = typer.Option(None, "--caps", help="run_tokens=..,run_usd=..,session_..=.."),
     smoke: bool = typer.Option(False, "--smoke", help="one scenario, one run"),
     plan: bool = typer.Option(False, "--plan", help="print the plan and execute nothing"),
+    probe_effort: bool = typer.Option(
+        False, "--probe-effort", help="one tiny call per reasoning effort; usage fields only"
+    ),
+    observe_only: bool = typer.Option(
+        False, "--observe-only", help="stage one scenario and watch its pods; no model calls"
+    ),
     confirm: str = typer.Option(None, "--confirm", help="the context name, typed"),
     yes: bool = typer.Option(False, "--yes", help="skip the typed confirmation"),
 ) -> None:
@@ -284,6 +328,24 @@ def live(
     from evolv.eval.runner_live import Refused, make_plan, parse_caps
     from evolv.eval.runner_live import confirm as require_confirmation
     from evolv.runtime import Runtime
+
+    if probe_effort:
+        # No cluster, no caps, no plan: this only asks the provider about its accounting.
+        from evolv.eval import probe_effort as probe_mod
+
+        try:
+            rows, spend = probe_mod.probe(settings().model)
+        except ValueError as exc:
+            typer.echo(f"refused: {exc}", err=True)
+            raise typer.Exit(EXIT_ERROR) from exc
+        for line in probe_mod.table(rows, spend, settings().model):
+            typer.echo(line)
+        raise typer.Exit(EXIT_OK)
+
+    if observe_only:
+        # No model, no caps, no broker: this run only looks at the cluster it staged.
+        _observe_only(context or "agent-lab", (scenario or ["08"])[0])
+        raise typer.Exit(EXIT_OK)
 
     # Before anything is staged or spent: does the model endpoint answer at all?
     endpoint = probe_llm(settings().base_url)

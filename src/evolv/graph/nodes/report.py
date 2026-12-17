@@ -12,17 +12,19 @@ def make_report(deps: Any):
         rca = dict(state.get("rca") or {})
         reason = state.get("inconclusive_reason")
         budget = state.get("budget") or {}
+        meter = deps.meter.snapshot()
         # Tools are what the run did, not what the model said it did.
         rca["tools_used"] = deps.audit.tools_for(deps.run_id)
         rca.setdefault("cost", {})
         rca["cost"].update(
             {
                 "steps": state.get("steps", 0),
-                "llm_calls": budget.get("llm_calls", 0),
-                "tool_calls": budget.get("tool_calls", 0),
-                "sandbox_runs": budget.get("sandbox_runs", 0),
-                "tokens": budget.get("tokens", 0),
-                "tokens_estimated": budget.get("tokens_estimated", True),
+                "llm_calls": meter["llm_calls"],
+                "tool_calls": meter["tool_calls"],
+                "sandbox_runs": meter["sandbox_runs"],
+                "broker_requests": meter["broker_requests"],
+                "tokens": meter["tokens"],
+                "tokens_estimated": meter["tokens_estimated"],
                 "status_line": deps.meter.status_line(
                     elapsed_s=max(0.0, __import__("time").time() - (budget.get("started_at") or 0))
                 ),

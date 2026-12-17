@@ -1,9 +1,11 @@
 """Pilot tests for the console: the same code paths the keys drive, no terminal."""
 
+import json
+
 import pytest
 from rich.text import Text
 
-from evolv.tui.app import AgentApp
+from evolv.tui.app import AgentApp, AgentCommands
 from evolv.tui.modals import PromotionModal, _script_from_diff
 from evolv.tui.runner import Session
 from evolv.tui.stream import FRAME_S, StreamBuffer
@@ -148,6 +150,7 @@ async def test_slash_commands_answer_from_local_state(session):
         await app.dispatch("/audit")
         await app.dispatch("/report")
         await app.dispatch("/nope")
+        await pilot.pause()
         log = "\n".join(str(line.text) for line in app.query_one("#timeline").lines)
         assert "/diagnose <ns[/kind/name]>" in log
         assert "no run yet" in shown(app.query_one("#budget"))
@@ -186,3 +189,59 @@ def test_stream_buffer_is_bounded():
 def test_script_recovered_from_a_diff():
     diff = "--- /dev/null\n+++ promoted/run.py\n@@ -0,0 +1,2 @@\n+import json\n+print(1)\n"
     assert _script_from_diff(diff) == "import json\nprint(1)\n"
+
+
+async def test_fix_actions_require_validation_and_export_privately_without_overwrite(
+    session, tmp_path
+):
+    app = AgentApp(session=session)
+    path = tmp_path / "handoff.json"
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app.last_result = {"fix": {"validated": "true", "detail": "untrusted"}}
+        app.render_rca()
+        assert app.query_one("#fix-actions").display is False
+        app.action_copy_fix()
+        app._save_fix(str(path))
+        assert not path.exists()
+
+        fix = {
+            "kind": "patch",
+            "validated": True,
+            "target": {"kind": "Deployment", "name": "api", "resource_version": "5"},
+            "patch": {"spec": {"replicas": 3}},
+            "verify": ["check rollout"],
+            "rollback": ["restore replicas"],
+        }
+        app.last_result = {"fix": fix}
+        app.render_report()
+        assert app.query_one("#fix-actions").display is True
+        copied = []
+        app.copy_to_clipboard = copied.append
+        await pilot.press("ctrl+c")
+        assert json.loads(copied[0]) == fix["patch"]
+        await app.dispatch(f"/fix save {path}")
+        assert json.loads(path.read_text()) == fix["patch"]
+        assert path.stat().st_mode & 0o777 == 0o600
+        before = path.read_text()
+        app._save_fix(str(path))
+        assert path.read_text() == before
+
+
+async def test_palette_opens_and_only_offers_fix_actions_for_a_validated_fix(session):
+    from textual.command import CommandPalette
+
+    app = AgentApp(session=session)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        app.last_result = {"fix": {"validated": False}}
+        await pilot.press("ctrl+p")
+        await pilot.pause()
+        assert isinstance(app.screen, CommandPalette)
+        provider = AgentCommands(app.screen)
+        hits = [hit async for hit in provider.search("fix")]
+        assert hits == []
+        app.last_result = {"fix": {"validated": True}}
+        provider = AgentCommands(app.screen)
+        hits = [hit async for hit in provider.search("fix")]
+        assert {hit.text for hit in hits} == {"Copy validated fix", "Save validated fix"}

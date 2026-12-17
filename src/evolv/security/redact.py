@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from collections import Counter
 from typing import Any
 
 # One list, shared with the patch env guard: two lists would drift apart.
@@ -46,8 +47,8 @@ def placeholder(kind: str, value: str) -> str:
 def entropy(s: str) -> float:
     if not s:
         return 0.0
-    counts = {c: s.count(c) for c in set(s)}
-    return -sum((n / len(s)) * math.log2(n / len(s)) for n in counts.values())
+    counts = Counter(s).values()
+    return -sum((n / len(s)) * math.log2(n / len(s)) for n in counts)
 
 
 def _looks_secret(s: str) -> bool:
@@ -62,17 +63,31 @@ def redact_text(text: str) -> str:
     """Scrub free text: logs, events, annotation values, error strings."""
     if not text:
         return text
-    for kind, pat in PATTERNS:
-        if kind == "secretkv":
-            text = pat.sub(lambda m: f"{m.group(1)}={placeholder('value', m.group(2))}", text)
-        elif kind == "urlcreds":
-            text = pat.sub(lambda m: f"{m.group(1)}{placeholder('urlcreds', m.group(0))}@", text)
-        else:
-            text = pat.sub(lambda m, k=kind: placeholder(k, m.group(0)), text)
-    text = HIGH_ENTROPY.sub(
-        lambda m: placeholder("entropy", m.group(0)) if _looks_secret(m.group(0)) else m.group(0),
-        text,
-    )
+    if len(text) < 19 and ":" not in text and "=" not in text:
+        return text
+    if "eyJ" in text and "." in text:
+        text = PATTERNS[0][1].sub(lambda m: placeholder("jwt", m.group(0)), text)
+    if "-----BEGIN " in text:
+        text = PATTERNS[1][1].sub(lambda m: placeholder("pem", m.group(0)), text)
+    if "AKIA" in text or "ASIA" in text:
+        text = PATTERNS[2][1].sub(lambda m: placeholder("aws", m.group(0)), text)
+    if "AIza" in text:
+        text = PATTERNS[3][1].sub(lambda m: placeholder("gcp", m.group(0)), text)
+    if any(char.isspace() for char in text):
+        text = PATTERNS[4][1].sub(lambda m: placeholder("bearer", m.group(0)), text)
+    if "://" in text:
+        pat = PATTERNS[5][1]
+        text = pat.sub(lambda m: f"{m.group(1)}{placeholder('urlcreds', m.group(0))}@", text)
+    if ":" in text or "=" in text:
+        pat = PATTERNS[6][1]
+        text = pat.sub(lambda m: f"{m.group(1)}={placeholder('value', m.group(2))}", text)
+    if len(text) >= 20:
+        text = HIGH_ENTROPY.sub(
+            lambda m: (
+                placeholder("entropy", m.group(0)) if _looks_secret(m.group(0)) else m.group(0)
+            ),
+            text,
+        )
     return text
 
 

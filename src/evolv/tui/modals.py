@@ -30,10 +30,12 @@ class PromotionModal(ModalScreen[dict | None]):
     """Returns the resume payload, or None when dismissed with no decision."""
 
     BINDINGS: ClassVar[list[Binding]] = [
-        Binding("y", "decide('approve')", "Approve"),
-        Binding("n", "decide('reject')", "Reject"),
+        Binding("a", "decide('approve')", "Approve"),
+        Binding("r", "decide('reject')", "Reject"),
         Binding("e", "edit", "Edit"),
         Binding("d", "decide('defer')", "Defer"),
+        Binding("y", "decide('approve')", show=False),
+        Binding("n", "decide('reject')", show=False),
         Binding("escape", "defer", "Defer"),
     ]
 
@@ -67,8 +69,8 @@ class PromotionModal(ModalScreen[dict | None]):
             yield Static("diff against the ephemeral original:", classes="section")
             yield Static(self.payload.get("diff", ""), id="promotion-diff")
         with Horizontal(id="promotion-buttons"):
-            yield Button("Approve (y)", id="approve", variant="success")
-            yield Button("Reject (n)", id="reject", variant="error")
+            yield Button("Approve (a)", id="approve", variant="success")
+            yield Button("Reject (r)", id="reject", variant="error")
             yield Button("Edit (e)", id="edit")
             yield Button("Defer (d)", id="defer")
         yield Footer()

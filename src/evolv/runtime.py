@@ -78,6 +78,16 @@ class Runtime:
         self.max_tool_calls = s.max_tool_calls
         self.meter = Meter(run_id=self.run_id)
 
+    def begin_run(self) -> None:
+        """Reset per-run attribution without rebuilding the broker or its allowlist."""
+        self.run_id = uuid.uuid4().hex[:12]
+        self.meter = Meter(run_id=self.run_id)
+        if self.broker is not None:
+            self.broker.run_id = self.run_id
+            self.broker.meter = self.meter
+        if self.mcp is not None:
+            self.mcp.run_id = self.run_id
+
     # ---- cluster identity ------------------------------------------------
     async def fingerprint(self, context: str) -> str:
         from evolv.cluster import fingerprint
@@ -110,7 +120,7 @@ class Runtime:
             read_configmaps=pol.read_configmaps,
             verify=tls_for(context),
         )
-        self.broker = make_broker(bcfg, tokens, self.audit, self.run_id)
+        self.broker = make_broker(bcfg, tokens, self.audit, self.run_id, meter=self.meter)
         for manifest, _ in self.registry.scan().values():
             self.broker.register_tool(manifest.name, manifest.api_calls)
         self.broker_addr = await self.broker.start()
@@ -189,9 +199,16 @@ class Runtime:
                 wall_clock_s=self.settings.sandbox_wall_clock_s,
                 tool=name,
             )
-            result = await run_script(spec, Path(td))
-            self.meter.sandbox(name, result.exit_code)
-        return {"exit_code": result.exit_code, "stdout": result.stdout, "stderr": result.stderr}
+            result = None
+            try:
+                result = await run_script(spec, Path(td))
+                return {
+                    "exit_code": result.exit_code,
+                    "stdout": result.stdout,
+                    "stderr": result.stderr,
+                }
+            finally:
+                self.meter.sandbox(name, result.exit_code if result is not None else None)
 
     async def run_sandbox(self, code: str) -> Any:
         import tempfile
@@ -203,9 +220,12 @@ class Runtime:
                 broker_addr=self.broker_addr,
                 wall_clock_s=self.settings.sandbox_wall_clock_s,
             )
-            result = await run_script(spec, Path(td))
-            self.meter.sandbox("sandbox", result.exit_code)
-            return result
+            result = None
+            try:
+                result = await run_script(spec, Path(td))
+                return result
+            finally:
+                self.meter.sandbox("sandbox", result.exit_code if result is not None else None)
 
     async def run_gates_runner(self, spec: SandboxSpec, workdir: Path) -> Any:
         return await run_script(spec, workdir)
@@ -258,7 +278,8 @@ class Runtime:
         check_egress(pol.llm_egress)
         # Read before the client is built: it is both what the request carries and what
         # the pre-call bound prices, so it must not depend on whether the client exists.
-        limit = limits.for_kind(key)
+        profile = getattr(getattr(self.meter, "caps", None), "allowance_profile", "per-kind")
+        limit = limits.for_kind(key, profile)
         # The session may tighten a kind's allowance, never widen it past the cap.
         capped = getattr(getattr(self.meter, "caps", None), "max_output_tokens", None)
         allowance = (

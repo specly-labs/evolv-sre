@@ -86,7 +86,6 @@ OPERATOR_FIRST: dict[str, str] = {
 # When a patch is refused, what an operator would do instead.
 OPERATOR_FALLBACK: dict[str, str] = {
     "image_pull": "rotate_credential",
-    "crash_exit": "escalate_owner",
     "config_missing_reference": "fix_upstream_source",
     "scheduling_pvc": "provision_storage",
     "network_policy": "fix_upstream_source",
@@ -94,6 +93,7 @@ OPERATOR_FALLBACK: dict[str, str] = {
     "quota": "adjust_quota",
     "limits_rejected": "adjust_quota",
     "scheduling_resources": "add_node_capacity",
+    "job_failure": "escalate_owner",
 }
 
 # Classes whose fix changes policy someone else owns: always high risk, approver needed.

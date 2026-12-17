@@ -99,6 +99,7 @@ def test_the_real_runtime_meters_each_broker_request_once(tmp_path, monkeypatch)
                 None,
                 rt.audit,
                 run_id=rt.run_id,
+                meter=rt.meter,
             )
             broker._forward = fake_forward
             await broker.handle(
@@ -109,9 +110,10 @@ def test_the_real_runtime_meters_each_broker_request_once(tmp_path, monkeypatch)
                 None,
             )
             assert len(_broker_requests(rt, rt.run_id)) == 1
-            assert rt.meter.tool_calls == 0, "the meter is fed by call_tool, not by the broker"
+            assert rt.meter.tool_calls == 0, "a broker request is not a logical tool call"
+            assert rt.meter.broker_requests == 1
             rt.meter.tool("nodes")
-            assert rt.meter.tool_calls == len(_broker_requests(rt, rt.run_id))
+            assert rt.meter.tool_calls == 1 and rt.meter.broker_requests == 1
         finally:
             await rt.close()
 
@@ -152,10 +154,14 @@ async def test_the_broker_writes_ahead_and_records_the_result(tmp_path):
 async def test_a_denied_request_is_recorded(tmp_path):
     """Zero mutation is proven by the attempts that were blocked, not only the ones allowed."""
     from evolv.broker.server import Broker, BrokerConfig
+    from evolv.graph.meter import Meter
     from evolv.security.audit import AuditLog
 
     audit = AuditLog(tmp_path / "b.jsonl")
-    broker = Broker(BrokerConfig(server="https://example.invalid"), None, audit, run_id="r")
+    meter = Meter(run_id="r")
+    broker = Broker(
+        BrokerConfig(server="https://example.invalid"), None, audit, run_id="r", meter=meter
+    )
     for method, path in (
         ("POST", "/api/v1/nodes"),
         ("GET", "/api/v1/namespaces/default/secrets"),
@@ -165,6 +171,7 @@ async def test_a_denied_request_is_recorded(tmp_path):
     assert [d["method"] for d in denied] == ["POST", "GET"]
     assert denied[0]["status"] == 405 and denied[1]["status"] == 403
     assert all(d["path"] for d in denied), "the path that was refused is recorded"
+    assert meter.broker_requests == 2
 
 
 async def test_an_unwritable_audit_refuses_the_request(tmp_path, monkeypatch):

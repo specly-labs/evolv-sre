@@ -72,6 +72,13 @@ def test_the_order_is_preflight_apply_observe_run_record_cleanup():
     assert result.ok
 
 
+def test_a_sealed_scenario_is_refused_before_preflight_or_apply():
+    deps, trace = _deps()
+    with pytest.raises(ValueError, match="sealed scenarios"):
+        _run(deps, scenarios=[{**ENTRY, "id": "33", "sealed": True}])
+    assert trace == []
+
+
 def test_an_agent_error_is_recorded_and_cleanup_still_runs():
     """It used to escape and end the session: the 8x1 lost four scenarios that way."""
 
