@@ -38,13 +38,8 @@ def session(tmp_path, monkeypatch):
     config.reset_settings()
 
 
-@pytest.mark.parametrize(
-    ("size", "stacked", "min_timeline_height"),
-    [((80, 24), True, 3), ((120, 40), False, 8), ((160, 50), False, 12)],
-)
-async def test_responsive_layout_keeps_timeline_evidence_and_report_usable(
-    session, tmp_path, size, stacked, min_timeline_height
-):
+@pytest.mark.parametrize("size", [(80, 24), (120, 40), (200, 60)])
+async def test_responsive_layout_keeps_all_tabs_usable(session, tmp_path, size):
     app = AgentApp(session=session)
     app.cluster_fp = "fp-test"
     app.last_result = {
@@ -62,12 +57,23 @@ async def test_responsive_layout_keeps_timeline_evidence_and_report_usable(
         await pilot.pause()
         app.render_evidence()
         app.render_rca()
-        left, right = app.query_one("#left"), app.query_one("#right")
+        from textual.widgets import TabbedContent
+
+        views = app.query_one("#views", TabbedContent)
+        findings = app.query_one("#findings")
+        assert findings.region.width > 0 and findings.region.height > 0
+        for tab, selector in (
+            ("run-tab", "#timeline"),
+            ("report-tab", "#report-view"),
+            ("evidence-tab", "#evidence"),
+            ("tools-tab", "#tools"),
+        ):
+            app._switch_tab(tab)
+            await pilot.pause()
+            assert views.active == tab
+            assert app.query_one(selector).region.width > 0
+            assert app.query_one(selector).region.height > 0
         timeline, evidence = app.query_one("#timeline"), app.query_one("#evidence")
-        assert (left.region.width == size[0]) is stacked
-        assert (right.region.y > left.region.y) is stacked
-        assert right.region.width > 0 and evidence.region.height > 0
-        assert timeline.region.height >= min_timeline_height
         assert evidence.row_count == 1
         await app.dispatch("/evidence")
         log = "\n".join(str(line.text) for line in timeline.lines)

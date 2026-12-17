@@ -2,59 +2,69 @@ Screen {
     layout: vertical;
 }
 
-#body {
-    height: 1fr;
-}
-
-#left {
-    width: 2fr;
-}
-
-#right {
-    width: 1fr;
-    border-left: solid $panel;
-}
-
 #cluster {
-    height: 2;
+    height: 3;
     padding: 0 1;
     background: $panel;
 }
 
-#timeline {
+#views {
     height: 1fr;
-    border: round $panel;
+    min-height: 5;
+}
+
+#triage-tab, #run-tab, #report-tab, #evidence-tab, #tools-tab {
+    height: 1fr;
+    padding: 0 1;
+}
+
+#findings, #evidence, #tools, #timeline, #report-view, #evidence-detail {
+    height: 1fr;
+    min-height: 3;
+}
+
+#timeline, #report-view, #evidence-detail, #fix-patch, #fix-commands, #fix-verify, #fix-rollback {
+    overflow-y: auto;
     padding: 0 1;
 }
 
 #rca {
     height: auto;
-    max-height: 12;
+    max-height: 5;
     padding: 0 1;
     border: round $accent;
 }
 
-.panel-title {
-    padding: 0 1;
-    color: $text-muted;
-    text-style: bold;
-}
-
 #budget {
-    height: 6;
+    height: 5;
     padding: 0 1;
-}
-
-#evidence {
-    height: 1fr;
 }
 
 #promotion-state {
-    height: 3;
+    height: 2;
     padding: 0 1;
 }
 
-#status {
+#fix-tabs {
+    height: 1fr;
+    min-height: 5;
+}
+
+#fix-actions {
+    height: 3;
+    align: center middle;
+    display: none;
+}
+
+#fix-actions Button {
+    margin: 0 1;
+}
+
+#namespace-filter {
+    height: 3;
+}
+
+#status, #key-hint {
     height: 1;
     padding: 0 1;
     background: $panel;
@@ -75,43 +85,14 @@ Screen {
     padding: 1 2;
 }
 
-#promotion-body {
-    height: 1fr;
-}
-
-#promotion-title {
-    text-style: bold;
-}
-
-#promotion-diff {
-    height: auto;
-    background: $boost;
-    padding: 0 1;
-}
-
-.section {
-    margin-top: 1;
-    text-style: bold;
-    color: $text-muted;
-}
-
-.gate-pass {
-    color: $success;
-}
-
-.gate-fail {
-    color: $error;
-}
-
-#promotion-buttons {
-    height: 3;
-    align: center middle;
-}
-
-#promotion-buttons Button {
-    margin: 0 1;
-}
-
+#promotion-body { height: 1fr; }
+#promotion-title { text-style: bold; }
+#promotion-diff { height: auto; background: $boost; padding: 0 1; }
+.section { margin-top: 1; text-style: bold; color: $text-muted; }
+.gate-pass { color: $success; }
+.gate-fail { color: $error; }
+#promotion-buttons { height: 3; align: center middle; }
+#promotion-buttons Button { margin: 0 1; }
 #chooser {
     width: 80%;
     height: auto;
@@ -120,34 +101,6 @@ Screen {
     border: thick $accent;
     padding: 1 2;
 }
+#chooser-title { text-style: bold; margin-bottom: 1; }
 
-#chooser-title {
-    text-style: bold;
-    margin-bottom: 1;
-}
-
-#fix-actions {
-    height: 3;
-    align: center middle;
-    display: none;
-}
-
-#fix-actions Button {
-    margin: 0 1;
-}
-
-Screen.-compact #body {
-    layout: vertical;
-}
-
-Screen.-compact #left {
-    width: 1fr;
-    height: 1fr;
-}
-
-Screen.-compact #right {
-    width: 1fr;
-    height: 1fr;
-    border-left: none;
-    border-top: solid $panel;
-}
+Screen.-compact #cluster { height: 3; }

@@ -60,6 +60,7 @@ class Meter:
     session_llm_calls: int = 0
     tool_calls: int = 0
     sandbox_runs: int = 0
+    broker_requests: int = 0
     prompt_tokens: int = 0
     completion_tokens: int = 0
     tokens_estimated: bool = True
@@ -126,10 +127,15 @@ class Meter:
         self.tool_calls += 1
         self.events.append({"kind": "tool", "name": name, "ok": ok})
 
-    def sandbox(self, name: str, exit_code: int) -> None:
+    def sandbox(self, name: str, exit_code: int | None) -> None:
         self.sandbox_runs += 1
         self.tool_calls += 1
         self.events.append({"kind": "sandbox", "name": name, "exit_code": exit_code})
+
+    def broker_request(self, method: str) -> None:
+        """Record one request handled by the read-only broker, including denials."""
+        self.broker_requests += 1
+        self.events.append({"kind": "broker_request", "method": method})
 
     # ---- reading ---------------------------------------------------------
     @property
@@ -143,6 +149,7 @@ class Meter:
             "llm_calls": self.llm_calls,
             "tool_calls": self.tool_calls,
             "sandbox_runs": self.sandbox_runs,
+            "broker_requests": self.broker_requests,
             "tokens": self.tokens,
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
