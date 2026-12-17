@@ -376,6 +376,13 @@ def live(
         typer.echo(f"preflight {lab}: ok")
         for check in checks:
             typer.echo(f"  [ok] {check.describe()}")
+        # What the lab is, and whether the sandbox path works at all: a rebuilt cluster
+        # changes both, and a run that cannot mint a token spends its money first.
+        from evolv.eval.preflight import check_broker_path, check_lab
+
+        for path_check in check_lab(lab) + check_broker_path(lab):
+            mark = "ok  " if path_check.ok else "FAIL"
+            typer.echo(f"  [{mark}] {path_check.name}: {path_check.detail}")
         raise typer.Exit(EXIT_OK)
 
     try:

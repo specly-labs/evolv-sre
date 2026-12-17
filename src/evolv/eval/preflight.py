@@ -73,6 +73,131 @@ def _can_i(run: Any, context: str, verb: str, resource: str, namespace: str) -> 
     return getattr(proc, "stdout", "").strip() == "yes"
 
 
+@dataclass
+class PathCheck:
+    """One fact about the sandbox→broker→API-server path, with the cause in words."""
+
+    name: str
+    ok: bool
+    detail: str
+
+    def describe(self) -> str:
+        return f"{'ok' if self.ok else 'FAIL'} {self.name}: {self.detail}"
+
+
+def classify_mint_error(exc: BaseException) -> str:
+    """Name the cause of a token-mint failure, because each one has a different fix."""
+    text = str(exc)
+    if "CERTIFICATE_VERIFY_FAILED" in text or "certificate verify failed" in text:
+        return (
+            "the kubeconfig CA is not the API server's: the cluster was rebuilt and the "
+            "context was not refreshed (run `minikube update-context`)"
+        )
+    if "All connection attempts failed" in text or "ConnectError" in type(exc).__name__:
+        return (
+            "the mint cannot reach the API server: the kubeconfig server URL is stale "
+            "after a rebuild, the cluster is down, or a proxy is set"
+        )
+    if "403" in text:
+        return (
+            "the mint identity may not create serviceaccounts/token in namespace evolv: "
+            "run `esre bootstrap --apply` (the reader grant alone is not enough)"
+        )
+    if "401" in text:
+        return (
+            "the mint presented no client certificate the API server accepts: "
+            "the kubeconfig has no usable client-cert pair for this context"
+        )
+    return f"token mint failed: {text[:200]}"
+
+
+def check_broker_path(
+    context: str,
+    *,
+    mint: Any = None,
+    socket_path: Any = None,
+) -> list[PathCheck]:
+    """Prove the path a sandbox tool call takes, before anything is staged.
+
+    Two legs, two causes: the broker must be able to MINT (its own client certificate
+    against the kubeconfig's server and CA), and the sandbox must be able to REACH the
+    socket. A run that cannot do the first denies every T1/T2 call with a 503 long
+    after the cluster work is paid for.
+    """
+    import asyncio
+    import ssl
+    from pathlib import Path
+
+    from evolv.cluster import get_context, load_kubeconfig, tls_for
+
+    checks: list[PathCheck] = []
+    sock = Path(socket_path) if socket_path is not None else Path.home() / ".evolv" / "broker.sock"
+    if mint is None:
+        info = get_context(context, load_kubeconfig())
+        server = str(getattr(info, "server", "") or "")
+        if not server:
+            return [PathCheck("token mint", False, "the kubeconfig has no server for this context")]
+
+        async def real_mint() -> None:
+            import httpx
+
+            from evolv.broker.token import TokenSource
+
+            async with httpx.AsyncClient(verify=tls_for(context), timeout=20.0) as client:
+                await TokenSource(client, server, "evolv", "evolv-sa").get()
+
+        mint = real_mint
+
+    try:
+        asyncio.run(mint())
+    except ssl.SSLError as exc:
+        checks.append(PathCheck("token mint", False, classify_mint_error(exc)))
+    except BaseException as exc:  # every cause becomes a sentence, never a traceback
+        checks.append(PathCheck("token mint", False, classify_mint_error(exc)))
+    else:
+        checks.append(PathCheck("token mint", True, "TokenRequest answered"))
+    reachable = sock.exists()
+    checks.append(
+        PathCheck(
+            "broker socket",
+            reachable,
+            str(sock) if reachable else f"absent: {sock} (the broker is not serving this home)",
+        )
+    )
+    return checks
+
+
+def check_lab(context: str, *, version: Any = None) -> list[PathCheck]:
+    """What this cluster actually is: version and the addons scenarios depend on.
+
+    The fingerprint changes when a lab is rebuilt, and so do these. Printing them turns
+    "it worked last week" into a fact an operator can compare.
+    """
+    from evolv.eval.preflight import cluster_features
+
+    if version is None:
+
+        def real_version() -> str:
+            proc = subprocess.run(
+                ["kubectl", "--context", context, "version", "-o", "json"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            import json
+
+            try:
+                return str(json.loads(proc.stdout)["serverVersion"]["gitVersion"])
+            except Exception:
+                return "unknown"
+
+    read_version = version or real_version
+    checks = [PathCheck("kubernetes", True, str(read_version()))]
+    for name, present in sorted(cluster_features(context).items()):
+        checks.append(PathCheck(f"addon {name}", True, "yes" if present else "no"))
+    return checks
+
+
 def check_identity(context: str, run: Any = None) -> list[IdentityCheck]:
     """Every check, with its verdict; raises when any answer is unsafe."""
     runner = run or (lambda a: subprocess.run(a, capture_output=True, text=True, check=False))

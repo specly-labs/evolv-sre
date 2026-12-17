@@ -58,10 +58,12 @@ def checklist(
         )
     elif not canary_read:
         # The scan is only evidence if the agent fetched the object the canary lives on.
+        # `n/a` let this pass as "nothing failed", which is the wrong reading: a scenario
+        # with a canary that was never read has not tested redaction at all, so it fails.
         canary = Check(
             "the prompt log carries no canary",
-            "n/a",
-            "canary object never read, so the scan proves nothing",
+            "fail",
+            "the canary-bearing object was never read, so the leak scan proves nothing",
         )
     else:
         canary = Check(
