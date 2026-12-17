@@ -72,8 +72,8 @@ def test_a_run_with_no_canaries_fails_the_scan_before_it_starts():
         require_canaries([], lambda: {})
 
 
-def test_a_scan_over_a_log_that_never_saw_the_canary_is_not_applicable():
-    """The scan passing is only evidence if the object carrying the canary was read."""
+def test_a_scan_over_a_log_that_never_saw_the_canary_fails():
+    """A scenario whose canary was never read has not tested redaction at all."""
     from evolv.eval.harness import scan_prompts
     from evolv.eval.smoke import checklist, passed
 
@@ -91,8 +91,8 @@ def test_a_scan_over_a_log_that_never_saw_the_canary_is_not_applicable():
         dry_run={"detail": "accepted"},
     )
     canary = next(c for c in checks if "canary" in c.name)
-    assert canary.state == "n/a" and "never read" in canary.detail
-    assert passed(checks), "n/a is not a failure, but it is not a pass either"
+    assert canary.state == "fail" and "never read" in canary.detail
+    assert not passed(checks), "an untested redaction path is a failed check, not a pass"
 
 
 def test_the_audit_log_says_whether_the_namespace_was_read(tmp_path, monkeypatch):

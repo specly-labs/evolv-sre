@@ -42,6 +42,8 @@ def _deps(**kw) -> tuple[Deps, list[str]]:
         prompts=lambda: ["a prompt"],
         record=lambda r: trace.append(f"record:{r.scenario}"),
         meter=Meter(caps=Caps(), model="gpt-6-luna"),
+        # A real run fetches the object the canary lives on; an unread canary now fails.
+        canary_read=lambda ns: True,
     )
     for k, v in kw.items():
         setattr(deps, k, v)
