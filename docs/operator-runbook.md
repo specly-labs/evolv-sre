@@ -1,6 +1,6 @@
 # Operator runbook
 
-Evolv-SRE — *An Evolving SRE Agent for Kubernetes*. You are the human in the loop: the agent
+Evolv-SRE — _An Evolving SRE Agent for Kubernetes_. You are the human in the loop: the agent
 investigates and proposes, you decide.
 
 ## 1. Install
@@ -106,6 +106,24 @@ for scenario 06:
 ```bash
 MEMORY=5g deploy/minikube/profile.sh     # profile `agent-lab`, Calico
 ```
+
+## 7a. What a live stage costs
+
+Worst-case arithmetic, from `graph/limits.py` (per-kind allowances), `eval/pricing.py`
+($0.10/M in, $0.50/M out — the `afc2602` override, as of 2026-09-22) and `runner_live.worst_case`.
+A plan prints its own bound; these are the numbers it should reproduce.
+
+| Stage                         | Calls  | Output allowance | Worst case                     |
+| ----------------------------- | ------ | ---------------- | ------------------------------ |
+| `--observe-only`              | 0      | —                | **$0.00** (no model call)      |
+| `--probe-effort`              | 3      | 3 × 256          | **$0.0004**, ceiling $0.02     |
+| 02 pass, per-kind             | 7      | 27,360           | **$0.0165**                    |
+| 02 pass, uniform-12000-medium | 7      | 84,000           | **$0.0449**                    |
+| 02 A/B, 3 runs each           | 42     | —                | A **$0.0496**, B **$0.1346**   |
+| 8×1, 16 scenarios             | 16 × 7 | —                | ≈ **$0.26**, session cap $1.00 |
+
+A session cannot exceed `min(run_usd × runs, session_usd)`, and a run cannot exceed
+`run_usd`: every call is refused before it is made if its worst case would breach either.
 
 ## 8. Housekeeping
 
