@@ -89,6 +89,25 @@ def settings() -> Settings:
     return Settings()
 
 
+def load_env_file(path: str | Path | None = None) -> bool:
+    """Populate os.environ from a local `.env`, if one is present.
+
+    The credential is read from the environment by name (`api_key_env`), and pydantic's
+    own `env_file` only fills fields — it never touches os.environ. So a `.env` that is
+    not loaded here looks set and is not, which is the worst of both states.
+
+    `override=False`: a value already exported by the shell or CI always wins, so a stray
+    file cannot silently redirect a run to another endpoint or key.
+    """
+    from dotenv import load_dotenv
+
+    return bool(load_dotenv(dotenv_path=path, override=False))
+
+
+# Loaded once at import: `.env` is a local convenience, and the environment still wins.
+load_env_file()
+
+
 def reset_settings() -> None:
     settings.cache_clear()
 

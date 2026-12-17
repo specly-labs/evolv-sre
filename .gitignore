@@ -1,4 +1,12 @@
+# secrets: never committed. Keep the names in .env.example, never a value.
+.env
+.env.*
+!.env.example
+
 .venv/
+venv/
+ENV/
+env/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -16,3 +24,13 @@ runs/
 
 # run output (a postmortem from a live run, not source)
 postmortem.md
+
+# local tool state
+.mypy_cache/
+.pyright/
+node_modules/
+.coverage
+coverage.xml
+htmlcov/
+*.log
+.DS_Store
