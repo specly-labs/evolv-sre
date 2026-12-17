@@ -13,6 +13,28 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+# Where the published rates live, for the entries that come from the library rather than
+# from an invoice. An override carries its own note and deliberately no URL: an invoice
+# is not a web page, and inventing a link would make the provenance look stronger.
+GENAI_PRICES_URL = "https://github.com/pydantic/genai-prices"
+
+# The hand table this project shipped before `afc2602`, kept only so a plan can show the
+# same worst case under both prices. Two numbers for one estimate is a review prompt:
+# if they differ by an order of magnitude, someone is about to be wrong about the cost.
+LEGACY: dict[str, tuple[float, float, str]] = {
+    "gpt-6-luna": (2.50, 10.00, "hand table, as of 2026-03-01, replaced by afc2602"),
+}
+
+
+def legacy_cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float | None:
+    """What the same tokens cost under the pre-afc2602 table, or None when unlisted."""
+    entry = LEGACY.get(model)
+    if entry is None:
+        return None
+    inp, out, _ = entry
+    return (prompt_tokens * inp + completion_tokens * out) / 1_000_000
+
+
 # Where an invoice disagrees with the published table, the invoice wins: it is what was
 # actually charged. Each entry carries the date it was read, so it can be re-checked.
 OVERRIDES: dict[str, tuple[float, float, str]] = {
@@ -28,6 +50,7 @@ class Rate:
     output_per_m: float
     source: str
     as_of: str = ""
+    url: str = ""
 
     def describe(self) -> str:
         date = f", as of {self.as_of}" if self.as_of else ""
@@ -38,7 +61,7 @@ def rate_for(model: str) -> Rate | None:
     """The rate for a model, or None when nothing knows it."""
     if model in OVERRIDES:
         inp, out, note = OVERRIDES[model]
-        return Rate(inp, out, note, "2026-09-22")
+        return Rate(inp, out, note, "2026-09-22", "")
     try:
         from genai_prices import Usage, calc_price
 
@@ -46,7 +69,9 @@ def rate_for(model: str) -> Rate | None:
         price = calc_price(Usage(input_tokens=1_000_000, output_tokens=1_000_000), model_ref=model)
     except Exception:
         return None
-    return Rate(float(price.input_price), float(price.output_price), "genai-prices")
+    return Rate(
+        float(price.input_price), float(price.output_price), "genai-prices", url=GENAI_PRICES_URL
+    )
 
 
 def cost_usd(model: str, prompt_tokens: int, completion_tokens: int) -> float | None:

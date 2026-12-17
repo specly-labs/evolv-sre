@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import json
+from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -141,7 +142,7 @@ def _parse_evidence_excerpt(text: str) -> Any:
     return None
 
 
-def _job_subject(item: dict, target: ObjRef) -> bool:
+def _job_subject(item: Mapping[str, Any], target: ObjRef) -> bool:
     return any(
         ref.get("kind") == "Job"
         and ref.get("name") == target.name
@@ -207,7 +208,9 @@ def _job_owned_failed_pod(objects, target: ObjRef) -> bool:
     return False
 
 
-def _job_escalation_errors(proposal: FixProposal, evidence: list[dict] | None) -> list[str]:
+def _job_escalation_errors(
+    proposal: FixProposal, evidence: Sequence[Mapping[str, Any]] | None
+) -> list[str]:
     if proposal.cls != "job_failure" or proposal.target is None:
         return ["escalate_owner is valid only for job_failure on a Job target"]
     cited = set(proposal.evidence_ids)
@@ -233,7 +236,7 @@ def _job_escalation_errors(proposal: FixProposal, evidence: list[dict] | None) -
 def validate_proposal(
     proposal: FixProposal | None,
     evidence_ids: set[str],
-    evidence: list[dict] | None = None,
+    evidence: Sequence[Mapping[str, Any]] | None = None,
 ) -> list[str]:
     """Reasons a proposal cannot carry a conclusive verdict. Empty means it can."""
     if proposal is None:
@@ -300,9 +303,10 @@ STATUS_RANK = {"conclusive": 0, "likely": 1, "inconclusive": 2}
 
 def resolve_status(
     rca: dict,
-    evidence: list[dict],
+    evidence: Sequence[Mapping[str, Any]],
     budget: dict | None,
     fix: FixProposal | None,
+    prior: str = "",
 ) -> tuple[str, list[str]]:
     """The one place a status is decided. Pure, ordered, and complete.
 
@@ -329,6 +333,16 @@ def resolve_status(
     if budget.get("exhausted"):
         reasons.append("budget_exhausted")
         status = _lowest(status, "inconclusive")
+
+    # The triage class is a prior: naming a different one without citing anything that
+    # argues with it is silence, and silence cannot conclude (v3.1.1 §8.1).
+    cls = str((rca.get("root_cause") or {}).get("cls") or "")
+    if prior and cls and cls != prior:
+        from evolv.graph.arbitration import contradicts
+
+        if not contradicts(evidence, set(rca.get("evidence_ids") or []), prior):
+            reasons.append("class_disagrees_with_triage")
+            status = _lowest(status, "likely")
 
     # A fallback from a security refusal is not a fix: it cannot conclude.
     if rca.get("fix_refused_by_guardrail"):

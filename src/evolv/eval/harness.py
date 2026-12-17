@@ -122,6 +122,9 @@ class Caps:
     # Every request states how much the model may write back. Without it the completion
     # is unbounded and the money caps cannot be enforced before the call.
     max_output_tokens: int = 4096
+    # Which allowance table an A/B run uses. `per-kind` is the shipped default and is
+    # unchanged by the flag: choosing the uniform profile is an explicit experiment.
+    allowance_profile: str = "per-kind"
 
 
 def cost_usd(
@@ -170,6 +173,9 @@ class Meter(RuntimeMeter):
     def start_run(self) -> None:
         self.run_tokens = 0
         self.run_usd = 0.0
+        # Per-run, like the money: a record is about one scenario, and the session total
+        # lives in `session_llm_calls`.
+        self.llm_calls = 0
         self.calls = []
         self.by_node = {}
         self.requests = 0
@@ -178,12 +184,24 @@ class Meter(RuntimeMeter):
         self, node: str, prompt_tokens: int, completion_tokens: int, reasoning_tokens: int = 0
     ) -> None:
         """Keep what one call cost, where it came from, and how much of it was thinking."""
+        from evolv.eval.pricing import rate_for
+
+        rate = rate_for(self.model)
+        usage = dict(getattr(self, "last_usage", None) or {})
+        reasoning_tokens = reasoning_tokens or int(usage.get("reasoning_tokens") or 0)
+        usd = cost_usd(self.model, prompt_tokens, completion_tokens, local=self.local) or 0.0
         self.calls.append(
             {
                 "node": node,
                 "prompt_tokens": prompt_tokens,
                 "completion_tokens": completion_tokens,
                 "reasoning_tokens": reasoning_tokens,
+                # The call's own price, at the rate named beside it: a record's usd is
+                # the sum of these, so a reader can recompute it instead of trusting it.
+                "usd": round(usd, 9),
+                "priced_with": rate.describe() if rate else "unpriced",
+                # What the provider reported, not what this code read out of it.
+                "usage": usage,
             }
         )
         entry = self.by_node.setdefault(
@@ -264,10 +282,74 @@ class Meter(RuntimeMeter):
         return self._usd
 
     def llm(self, messages: Any, response: Any) -> None:
-        """The runtime's accounting, plus the cap check."""
-        before = self.tokens
+        """The runtime's accounting, plus the cap check.
+
+        Input and output are passed separately: charging the delta as `add(0, delta)`
+        priced every prompt token at the output rate, which is why the archived 8x1
+        spend could not be reproduced from its own token counts.
+        """
+        before_prompt, before_completion = self.prompt_tokens, self.completion_tokens
         super().llm(messages, response)
-        self.add(0, self.tokens - before) if self.tokens > before else None
+        prompt = self.prompt_tokens - before_prompt
+        completion = self.completion_tokens - before_completion
+        if prompt or completion:
+            self.add(prompt, completion)
+
+
+def _diagnostics(out: dict, meter: Any) -> dict:
+    """What the run knew, why it was capped, and where its evidence came from.
+
+    Triage classes are recomputed with the shared classifier rather than read from a
+    model's summary: the prior a diagnosis is judged against must be the cluster's, and
+    `loops` counts re-entries into `triage_and_plan`, which is what the loop does.
+    """
+    rca = (out or {}).get("rca") or {}
+    classes: list[str] = []
+    snap = (out or {}).get("triage")
+    if snap is not None and hasattr(snap, "pods"):
+        from evolv.scanner.classify import matches
+
+        classes = sorted({m.issue for m in matches(snap)})
+    nodes = [str(c.get("node") or "") for c in meter.calls]
+    rejected = [str(r) for r in ((out or {}).get("fix_rejections") or []) if str(r).strip()]
+    codes = sorted({r.split(":", 1)[0] for r in rejected})
+    tiers: dict[str, int] = {}
+    origins: dict[str, int] = {}
+    for item in (out or {}).get("evidence") or []:
+        tier = str(item.get("tier") or "unknown")
+        origin = str(item.get("origin") or item.get("source") or "unknown")
+        tiers[tier] = tiers.get(tier, 0) + 1
+        origins[origin] = origins.get(origin, 0) + 1
+    return {
+        "triage_classes": classes,
+        "status_reasons": list(rca.get("status_reasons") or []),
+        "rejection_codes": codes,
+        "loops": max(0, nodes.count("triage_and_plan") - 1),
+        "evidence_tiers": tiers,
+        "evidence_origins": origins,
+    }
+
+
+def _totals(meter: Any) -> dict:
+    """Per-run token totals and the rate, summed from the calls the run recorded."""
+    from evolv.eval.pricing import rate_for
+
+    rate = rate_for(meter.model)
+    return {
+        # Per run, because a record is about one scenario: `llm_calls` was session
+        # cumulative, which made a 5-call scenario look like a 72-call one.
+        "llm_calls": int(getattr(meter, "llm_calls", 0) or 0),
+        "session_llm_calls": int(getattr(meter, "session_llm_calls", 0) or 0),
+        "prompt_tokens": sum(int(c.get("prompt_tokens") or 0) for c in meter.calls),
+        "completion_tokens": sum(int(c.get("completion_tokens") or 0) for c in meter.calls),
+        "reasoning_tokens": sum(int(c.get("reasoning_tokens") or 0) for c in meter.calls),
+        "priced_with": rate.describe() if rate else "unpriced",
+    }
+
+
+# Bumped when a record gains or changes a field. A reader that finds an older number
+# knows which fields may be missing instead of guessing from the absence of a key.
+SCHEMA_VERSION = 2
 
 
 @dataclass
@@ -281,6 +363,7 @@ class RunRecord:
     status: str
     category: str
     held_out: bool = False
+    schema_version: int = SCHEMA_VERSION
     # What the run spent and what it was allowed, kept as numbers so a report does not
     # have to parse the category string to find out how far over it went.
     spent_usd: float = 0.0
@@ -288,6 +371,7 @@ class RunRecord:
     # An aborted run still says how far it got: a record of nothing is not a record.
     last_node: str = ""
     llm_calls: int = 0
+    session_llm_calls: int = 0
     evidence: int = 0
     # Every model call, with the node that made it: a per-node breakdown is how prompt
     # bloat becomes visible instead of being averaged away.
@@ -297,6 +381,21 @@ class RunRecord:
     requests: int = 0
     retries: int = 0
     output_truncated: bool = False
+    # Totals a dashboard can be compared with, summed from `calls` so the two cannot
+    # disagree, and the rate every `usd` in this record was computed at.
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    reasoning_tokens: int = 0
+    priced_with: str = ""
+    # What the run new: the triage classes it started from, why the status was capped,
+    # which guardrails refused a proposal, and how many loops and retries it took.
+    triage_classes: list[str] = field(default_factory=list)
+    status_reasons: list[str] = field(default_factory=list)
+    rejection_codes: list[str] = field(default_factory=list)
+    loops: int = 0
+    # Evidence provenance: a report can only claim what it can say the origin of.
+    evidence_tiers: dict[str, int] = field(default_factory=dict)
+    evidence_origins: dict[str, int] = field(default_factory=dict)
     # What the run proposed, and what a server said about it. Without these a pass cannot
     # be reviewed after the terminal has scrolled: `1/1` says the predicates held, not how.
     fix: dict = field(default_factory=dict)
@@ -380,6 +479,7 @@ def run_scenario(
         # not a record — it made smoke A look like a run that did nothing.
         progress = progress or {}
         return RunRecord(
+            **_totals(meter),
             scenario=scenario,
             attempt=attempt,
             model=meter.model,
@@ -391,7 +491,6 @@ def run_scenario(
             spent_usd=round(meter.run_usd, 6),
             cap_usd=caps_usd_for(meter),
             last_node=str(progress.get("node") or ""),
-            llm_calls=int(meter.llm_calls),
             calls=list(meter.calls),
             by_node=dict(meter.by_node),
             requests=int(meter.requests),
@@ -401,17 +500,20 @@ def run_scenario(
             held_out=scenario in held_out(),
         )
     return RunRecord(
+        **_totals(meter),
+        **_diagnostics(out, meter),
         scenario=scenario,
         attempt=attempt,
         model=meter.model,
         tokens=tokens,
         usd=round(usd, 6),
-        steps=int(out.get("steps", 0) or 0),
+        # `out["steps"]` is the last node's delta (always 1); the run's own count is the
+        # cumulative one the stream kept.
+        steps=int((progress or {}).get("steps") or out.get("steps") or 0),
         status=str((out.get("rca") or {}).get("status", "unknown")),
         category=str((out.get("rca") or {}).get("root_cause", {}).get("cls", "unknown")),
         spent_usd=round(usd, 6),
         cap_usd=caps_usd_for(meter),
-        llm_calls=int(meter.llm_calls),
         calls=list(meter.calls),
         by_node=dict(meter.by_node),
         requests=int(meter.requests),

@@ -132,8 +132,9 @@ def test_the_summary_reports_pass_rate_steps_and_cost_and_labels_held_out():
 
 
 def test_held_out_scenarios_are_named():
-    # 31 was consumed by job_failure and 32 is contaminated; only sealed cases are clean.
-    assert set(held_out("scanner_heldout")) == {"33", "34"}
+    # 31 was consumed by job_failure and 32 is contaminated. 33 and 34 are coverage
+    # tests: no detector exists, so they cannot hold anything out yet.
+    assert set(held_out("scanner_heldout")) == set()
     assert set(held_out("agent_heldout")) == {"10"}
     assert set(held_out("tuning")) == {"09"}
 

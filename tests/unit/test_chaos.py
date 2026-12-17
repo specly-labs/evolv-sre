@@ -44,7 +44,9 @@ def test_ground_truth_classes_come_from_the_taxonomy():
     from evolv.graph.triage import PENDING_TAXONOMY
 
     for entry in expected():
-        if entry.get("role") == "scanner_heldout":
+        if entry.get("role") in {"scanner_heldout", "coverage_test"}:
+            # A sealed coverage test exists to measure drift against a class the closed
+            # vocabulary may not have yet; that is the gap it keeps visible.
             assert entry["cls"] in TAXONOMY or entry["cls"] in PENDING_TAXONOMY, entry
         else:
             assert entry["cls"] in TAXONOMY, entry
@@ -58,7 +60,15 @@ def test_old_scanner_holdouts_are_not_clean():
     assert by_id["31"]["heldout_status"] == "consumed"
     assert by_id["31"]["consumed_by"] == "job_failure"
     assert by_id["32"]["heldout_status"] == "contaminated"
-    assert set(held_out("scanner_heldout")) == {"33", "34"}
+    assert set(held_out("scanner_heldout")) == set(), "nothing clean is held out"
+    assert by_id["33"]["role"] == by_id["34"]["role"] == "coverage_test"
+    assert by_id["33"]["coverage_for"] == "cron_stale"
+    assert by_id["34"]["coverage_for"] == "statefulset_blocked"
+
+
+def test_every_scenario_names_the_spec_that_defines_it():
+    for entry in expected():
+        assert entry.get("spec_id"), entry
 
 
 def test_sealed_manifests_match_ground_truth_hashes_and_have_no_fixtures():
