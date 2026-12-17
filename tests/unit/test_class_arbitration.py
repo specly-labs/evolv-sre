@@ -96,6 +96,31 @@ def test_the_status_is_capped_at_likely_with_the_reason_recorded():
     assert "class_disagrees_with_triage" in reasons
 
 
+async def test_finalize_caps_a_disagreement_reached_through_the_node():
+    """The cap applies on the path a real run takes, not only in the pure function."""
+    from evolv.graph.nodes.finalize import make_finalize
+
+    class Deps:
+        async def fetch(self, path):
+            return {}
+
+    snap = Snapshot.from_dict(json.loads((FIXTURES / "01.json").read_text()))
+    state = {
+        "rca": {
+            "status": "conclusive",
+            "root_cause": {"cls": "rollout_stuck", "resource": "deployment/api"},
+            "evidence_ids": [],
+        },
+        "fix": None,
+        "triage": snap,
+        "budget": {},
+        "steps": 3,
+    }
+    out = await make_finalize(Deps())(state)
+    assert out["rca"]["status"] == "likely"
+    assert "class_disagrees_with_triage" in out["rca"]["status_reasons"]
+
+
 @pytest.mark.parametrize("cls", ["image_pull", "network_selector", "probe"])
 def test_agreement_is_never_a_reason(cls):
     from evolv.graph.fix import resolve_status
