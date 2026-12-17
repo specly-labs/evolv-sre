@@ -40,6 +40,15 @@ def worst_case_usd(model: str, efforts: tuple[str, ...] = EFFORTS) -> float | No
     return None if per_call is None else round(per_call * len(efforts), 6)
 
 
+def _live_call(effort: str, prompt: str, allowance: int) -> Any:
+    """One real call at one effort, with the same client factory the graph uses."""
+    from langchain_core.messages import HumanMessage
+
+    from evolv.graph.llm import chat_model
+
+    return chat_model(allowance, effort).invoke([HumanMessage(content=prompt)])
+
+
 def probe(
     model: str,
     *,
@@ -57,13 +66,7 @@ def probe(
     if bound > cap_usd:
         raise ValueError(f"worst case ${bound:.4f} exceeds the probe ceiling ${cap_usd:.2f}")
     if call is None:
-        from evolv.graph.llm import chat_model
-
-        def call(effort: str, prompt: str, allowance: int) -> Any:
-            from langchain_core.messages import HumanMessage
-
-            client = chat_model(allowance, effort)
-            return client.invoke([HumanMessage(content=prompt)])
+        call = _live_call
 
     rows: list[ProbeCall] = []
     for effort in efforts:
