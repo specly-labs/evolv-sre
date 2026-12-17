@@ -33,5 +33,14 @@ BY_KIND: dict[str, Limit] = {
 }
 
 
-def for_kind(key: str) -> Limit:
-    return BY_KIND.get(key or "", BY_KIND["*"])
+# A uniform profile for A/B runs: one effort and one allowance for every call kind, so a
+# difference between two runs cannot be the table. `per-kind` is the default above.
+PROFILES: dict[str, Limit] = {
+    "uniform-12000-medium": Limit("medium", 12000),
+}
+
+
+def for_kind(key: str, profile: str = "per-kind") -> Limit:
+    """The allowance for this call kind under the chosen profile."""
+    chosen = PROFILES.get(profile)
+    return chosen if chosen is not None else BY_KIND.get(key or "", BY_KIND["*"])

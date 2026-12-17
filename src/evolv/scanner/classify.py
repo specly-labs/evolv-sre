@@ -320,7 +320,7 @@ def classify_job(job: dict) -> Match | None:
             return Match(
                 "Job",
                 "Failed",
-                "rollout_stuck",
+                "job_failure",
                 str(condition.get("reason") or "the Job failed"),
                 subject=job.get("name") or "",
                 obj=job,

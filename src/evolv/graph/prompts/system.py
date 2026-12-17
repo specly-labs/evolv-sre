@@ -24,8 +24,8 @@ Investigation method:
 
 Failure classes: image_pull, crash_oom, crash_exit, probe, scheduling_resources,
 scheduling_taint, scheduling_pvc, config_missing_reference, network_selector,
-network_policy, network_dns, ingress_backend, rollout_stuck, quota, node_pressure,
-admission_webhook, autoscaling, healthy.
+network_policy, network_dns, ingress_backend, rollout_stuck, job_failure, quota,
+node_pressure, admission_webhook, autoscaling, healthy.
 
 If the workload is healthy, say so: root cause class `healthy` with confidence, and no fix.
 """

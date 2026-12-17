@@ -13,6 +13,34 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+# Where a reasoning count can appear. LangChain normalises it to `output_token_details`,
+# but that normalisation is per-integration: a response that only carries the provider's
+# own `completion_tokens_details` or `output_tokens_details` used to read as zero
+# reasoning, which is indistinguishable from a model that did not think.
+REASONING_PATHS: tuple[tuple[str, ...], ...] = (
+    ("output_token_details", "reasoning"),  # LangChain AIMessage.usage_metadata
+    ("completion_tokens_details", "reasoning_tokens"),  # chat completions
+    ("output_tokens_details", "reasoning_tokens"),  # responses API
+)
+
+
+def reasoning_tokens_from(*payloads: dict | None) -> int:
+    """The first reasoning count any payload carries, in the order above.
+
+    First rather than sum: the same number reaches here under two names when both
+    shapes are present, and adding them would double the cost of thinking.
+    """
+    for payload in payloads:
+        if not isinstance(payload, dict):
+            continue
+        for path in REASONING_PATHS:
+            node: Any = payload
+            for key in path:
+                node = node.get(key) if isinstance(node, dict) else None
+            if isinstance(node, int) and not isinstance(node, bool):
+                return node
+    return 0
+
 
 def _estimate(messages: Any) -> int:
     """~4 characters per token, the same rough factor the prompts are budgeted with."""
@@ -28,6 +56,8 @@ class Meter:
     run_id: str = ""
     steps: int = 0
     llm_calls: int = 0
+    # Cumulative across a session, so a per-run record can still say what the session did.
+    session_llm_calls: int = 0
     tool_calls: int = 0
     sandbox_runs: int = 0
     broker_requests: int = 0
@@ -43,6 +73,9 @@ class Meter:
     started_at: float = 0.0
     limits: dict[str, int] = field(default_factory=dict)
     events: list[dict] = field(default_factory=list)
+    # The provider's own numbers for the most recent call, kept verbatim so a record can
+    # be audited against the payload rather than against this module's reading of it.
+    last_usage: dict = field(default_factory=dict)
 
     # ---- recording -------------------------------------------------------
     def step(self, node: str) -> None:
@@ -56,13 +89,18 @@ class Meter:
         writing is incomplete. Recording that is the difference between "the model was
         wrong" and "the model was not allowed to finish".
         """
-        details = (getattr(response, "usage_metadata", None) or {}).get(
-            "output_token_details"
-        ) or {}
-        reasoning = details.get("reasoning")
-        if isinstance(reasoning, int):
-            self.reasoning_tokens += reasoning
         meta = getattr(response, "response_metadata", None) or {}
+        raw = meta.get("token_usage") if isinstance(meta.get("token_usage"), dict) else meta
+        reasoning = reasoning_tokens_from(
+            getattr(response, "usage_metadata", None), raw, getattr(response, "usage", None)
+        )
+        if reasoning:
+            self.reasoning_tokens += reasoning
+        self.last_usage = {
+            "usage_metadata": dict(getattr(response, "usage_metadata", None) or {}),
+            "token_usage": dict(raw or {}),
+            "reasoning_tokens": reasoning,
+        }
         if str(meta.get("finish_reason") or "").lower() == "length":
             self.output_truncated = True
         usage = getattr(response, "usage_metadata", None) or {}
@@ -73,6 +111,7 @@ class Meter:
         else:
             prompt, completion = _estimate(messages), _estimate([response])
         self.llm_calls += 1
+        self.session_llm_calls += 1
         self.prompt_tokens += prompt
         self.completion_tokens += completion
         self.events.append(

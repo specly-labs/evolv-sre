@@ -398,7 +398,7 @@ def make_propose(deps: Any):
             # an operator action rather than leaving the operator with no fix at all.
             fix = {
                 "kind": "operator_action",
-                "operator_action": OPERATOR_FALLBACK.get(cls, "escalate_owner"),
+                "operator_action": OPERATOR_FALLBACK.get(cls),
                 "operator_steps": [
                     f"apply the change by hand: {'; '.join(errors[:2])}",
                     f"verify with: {kubectl_rollout('status', ref)}",
@@ -422,10 +422,11 @@ def make_propose(deps: Any):
                 ids.append(live_ev["id"])
             fix["evidence_ids"] = ids
             parsed = FixProposal(**fix)
+            proposal_evidence = [*list(state.get("evidence") or []), live_ev]
             errs = validate_proposal(
                 parsed,
-                {e["id"] for e in state.get("evidence") or []},
-                [*list(state.get("evidence") or []), live_ev],
+                {e["id"] for e in proposal_evidence},
+                proposal_evidence,
             )
             if errs:
                 fix["errors"] = errs

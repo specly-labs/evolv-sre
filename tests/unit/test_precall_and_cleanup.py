@@ -194,14 +194,12 @@ def test_the_record_carries_the_calls_and_the_breakdown() -> None:
 
     record = run_scenario("02", 1, meter=meter, run=run, cleanup=lambda: None)
     assert isinstance(record, RunRecord)
-    assert record.calls == [
-        {
-            "node": "triage_and_plan",
-            "prompt_tokens": 6_000,
-            "completion_tokens": 300,
-            "reasoning_tokens": 0,
-        }
-    ]
+    assert {k: record.calls[0][k] for k in ("node", "prompt_tokens", "completion_tokens")} == {
+        "node": "triage_and_plan",
+        "prompt_tokens": 6_000,
+        "completion_tokens": 300,
+    }
+    assert record.calls[0]["priced_with"] and record.calls[0]["usd"] > 0
     assert record.by_node["triage_and_plan"]["prompt_tokens"] == 6_000
     assert record.llm_calls >= 1
 

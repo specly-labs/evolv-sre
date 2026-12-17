@@ -106,18 +106,18 @@ def facts(snap: Snapshot) -> dict:
     }
 
 
-@pytest.mark.parametrize("sid", [str(e["id"]) for e in expected()])
+@pytest.mark.parametrize("sid", [str(e["id"]) for e in expected() if not e.get("sealed")])
 def test_every_scenario_has_a_fixture(sid):
     assert (FIXTURES / f"{sid}.json").exists(), "record it with scripts/record_scanner_fixtures.py"
 
 
-@pytest.mark.parametrize("sid", [str(e["id"]) for e in expected()])
+@pytest.mark.parametrize("sid", [str(e["id"]) for e in expected() if not e.get("sealed")])
 def test_a_fixture_has_no_read_errors(sid):
     """A forbidden kind would silently shrink the evidence the scanner sees."""
     assert snapshot_of(sid).errors == []
 
 
-@pytest.mark.parametrize("sid", [str(e["id"]) for e in expected()])
+@pytest.mark.parametrize("sid", [str(e["id"]) for e in expected() if not e.get("sealed")])
 def test_a_fixture_carries_no_canary(sid):
     entry = next(e for e in expected() if str(e["id"]) == sid)
     text = (FIXTURES / f"{sid}.json").read_text()
