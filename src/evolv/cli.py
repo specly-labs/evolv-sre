@@ -305,6 +305,9 @@ def live(
     caps: str = typer.Option(None, "--caps", help="run_tokens=..,run_usd=..,session_..=.."),
     smoke: bool = typer.Option(False, "--smoke", help="one scenario, one run"),
     plan: bool = typer.Option(False, "--plan", help="print the plan and execute nothing"),
+    probe_effort: bool = typer.Option(
+        False, "--probe-effort", help="one tiny call per reasoning effort; usage fields only"
+    ),
     observe_only: bool = typer.Option(
         False, "--observe-only", help="stage one scenario and watch its pods; no model calls"
     ),
@@ -325,6 +328,19 @@ def live(
     from evolv.eval.runner_live import Refused, make_plan, parse_caps
     from evolv.eval.runner_live import confirm as require_confirmation
     from evolv.runtime import Runtime
+
+    if probe_effort:
+        # No cluster, no caps, no plan: this only asks the provider about its accounting.
+        from evolv.eval import probe_effort as probe_mod
+
+        try:
+            rows, spend = probe_mod.probe(settings().model)
+        except ValueError as exc:
+            typer.echo(f"refused: {exc}", err=True)
+            raise typer.Exit(EXIT_ERROR) from exc
+        for line in probe_mod.table(rows, spend, settings().model):
+            typer.echo(line)
+        raise typer.Exit(EXIT_OK)
 
     if observe_only:
         # No model, no caps, no broker: this run only looks at the cluster it staged.
