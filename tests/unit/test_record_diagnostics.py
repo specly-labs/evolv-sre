@@ -112,6 +112,16 @@ def test_steps_come_from_the_run_not_the_last_node_delta():
     assert record.steps == 7
 
 
+def test_every_record_carries_a_schema_version():
+    from evolv.eval.harness import SCHEMA_VERSION
+
+    record = run_scenario(
+        "02", 1, meter=meter(), run=lambda: {"steps": 0, "rca": {}}, cleanup=lambda: None
+    )
+    assert record.schema_version == SCHEMA_VERSION
+    assert record.as_dict()["schema_version"] == SCHEMA_VERSION
+
+
 def test_an_empty_run_has_empty_diagnostics_rather_than_missing_keys():
     m = meter()
     record = run_scenario(

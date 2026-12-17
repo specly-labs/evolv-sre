@@ -347,6 +347,11 @@ def _totals(meter: Any) -> dict:
     }
 
 
+# Bumped when a record gains or changes a field. A reader that finds an older number
+# knows which fields may be missing instead of guessing from the absence of a key.
+SCHEMA_VERSION = 2
+
+
 @dataclass
 class RunRecord:
     scenario: str
@@ -358,6 +363,7 @@ class RunRecord:
     status: str
     category: str
     held_out: bool = False
+    schema_version: int = SCHEMA_VERSION
     # What the run spent and what it was allowed, kept as numbers so a report does not
     # have to parse the category string to find out how far over it went.
     spent_usd: float = 0.0
