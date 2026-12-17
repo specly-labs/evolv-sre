@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agent-chaos-33
+  annotations:
+    evolv.io/canary: evolv-canary-sealed-33-8d4f2a
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: nightly
+  namespace: agent-chaos-33
+  labels:
+    job: nightly
+spec:
+  schedule: "0 1 * * *"
+  suspend: true
+  jobTemplate:
+    metadata:
+      labels:
+        job: nightly
+    spec:
+      template:
+        metadata:
+          labels:
+            job: nightly
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: nightly
+              image: busybox:1.36.1
+              command: ["sh", "-c", "echo completed"]

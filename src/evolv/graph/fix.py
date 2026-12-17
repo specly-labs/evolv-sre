@@ -11,6 +11,8 @@ gate does not change when it does, because it asks the proposal to validate itse
 
 from __future__ import annotations
 
+import ast
+import json
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -31,7 +33,7 @@ REQUIRED_SUBJECTS: dict[str, tuple[str, ...]] = {
     "fix_upstream_source": ("NetworkPolicy", "Ingress", "Deployment", "ConfigMap"),
     "remove_finalizer": ("Pod", "Namespace"),
     "restart_controller": ("CronJob", "Deployment", "StatefulSet"),
-    "escalate_owner": ("Deployment", "Pod", "Service"),
+    "escalate_owner": ("Job",),
 }
 
 OPERATOR_ACTIONS: dict[str, tuple[str, ...]] = {
@@ -48,7 +50,12 @@ OPERATOR_ACTIONS: dict[str, tuple[str, ...]] = {
     ),
     "remove_finalizer": ("finalizer_stuck", "namespace_terminating"),
     "restart_controller": ("cron_stale", "rollout_stuck"),
-    "escalate_owner": ("app_rbac", "crd_condition", "dns"),
+    "escalate_owner": ("job_failure",),
+}
+
+PER_CLASS_ACTIONS: dict[str, tuple[str, ...]] = {
+    cls: tuple(action for action, classes in OPERATOR_ACTIONS.items() if cls in classes)
+    for cls in dict.fromkeys(cls for classes in OPERATOR_ACTIONS.values() for cls in classes)
 }
 
 
@@ -112,6 +119,117 @@ def _action_from_rca(rca: dict) -> FixProposal | None:
     )
 
 
+def _evidence_objects(value: Any, key: str = ""):
+    pending = [(key, value)]
+    while pending:
+        current_key, current = pending.pop()
+        if isinstance(current, dict):
+            yield current_key, current
+            pending.extend((str(child_key), child) for child_key, child in current.items())
+        elif isinstance(current, list):
+            pending.extend((current_key, child) for child in current)
+
+
+def _parse_evidence_excerpt(text: str) -> Any:
+    if len(text) > 8192:
+        return None
+    for parse in (json.loads, ast.literal_eval):
+        try:
+            return parse(text)
+        except (ValueError, SyntaxError, TypeError, RecursionError):
+            continue
+    return None
+
+
+def _job_subject(item: dict, target: ObjRef) -> bool:
+    return any(
+        ref.get("kind") == "Job"
+        and ref.get("name") == target.name
+        and ref.get("namespace", "") == target.namespace
+        for ref in item.get("subjects") or []
+    )
+
+
+def _job_failed_condition(objects, target: ObjRef) -> bool:
+    for key, obj in objects:
+        if not isinstance(obj, dict):
+            continue
+        metadata = obj.get("metadata") or {}
+        name = obj.get("name") or metadata.get("name")
+        namespace = obj.get("namespace") or metadata.get("namespace")
+        status = obj.get("status")
+        status_conditions = status.get("conditions") if isinstance(status, dict) else []
+        conditions = obj.get("conditions") or status_conditions or []
+        if (
+            (key.lower() in {"job", "jobs"} or obj.get("kind") == "Job")
+            and name == target.name
+            and namespace == target.namespace
+            and any(c.get("type") == "Failed" and c.get("status") == "True" for c in conditions)
+        ):
+            return True
+    return False
+
+
+def _job_owned_failed_pod(objects, target: ObjRef) -> bool:
+    for key, pod in objects:
+        if not isinstance(pod, dict):
+            continue
+        if key.lower() not in {"pod", "pods", "items"} and pod.get("kind") != "Pod":
+            continue
+        metadata = pod.get("metadata") or {}
+        name = pod.get("name") or metadata.get("name")
+        owners = [pod.get("owner") or {}, *metadata.get("ownerReferences", [])]
+        if (
+            metadata.get("namespace") != target.namespace
+            or not name
+            or not any(
+                owner.get("kind") == "Job" and owner.get("name") == target.name for owner in owners
+            )
+        ):
+            continue
+        terms = [pod.get("last_termination") or {}]
+        status = pod.get("status") or {}
+        for container in [
+            *(status.get("containerStatuses") or []),
+            *(status.get("initContainerStatuses") or []),
+        ]:
+            terms.extend((container.get("lastState") or {}).values())
+            terms.extend((container.get("state") or {}).values())
+        if any(
+            term
+            and (
+                term.get("reason") not in (None, "", "Completed")
+                or (isinstance(term.get("exitCode"), int) and term["exitCode"] != 0)
+            )
+            for term in terms
+        ):
+            return True
+    return False
+
+
+def _job_escalation_errors(proposal: FixProposal, evidence: list[dict] | None) -> list[str]:
+    if proposal.cls != "job_failure" or proposal.target is None:
+        return ["escalate_owner is valid only for job_failure on a Job target"]
+    cited = set(proposal.evidence_ids)
+    objects = []
+    for item in evidence or []:
+        if item.get("id") not in cited or not _job_subject(item, proposal.target):
+            continue
+        payload = _parse_evidence_excerpt(str(item.get("excerpt") or ""))
+        if payload is not None:
+            objects.extend(_evidence_objects(payload))
+    errors = []
+    if not objects:
+        errors.append("job_failure evidence needs subject_refs on the target Job")
+    if not _job_failed_condition(objects, proposal.target):
+        errors.append("job_failure evidence needs the Job status Failed condition")
+    if not _job_owned_failed_pod(objects, proposal.target):
+        errors.append(
+            "job_failure evidence needs an owned pod termination reason or nonzero exit code"
+        )
+    return errors
+
+
 def validate_proposal(
     proposal: FixProposal | None,
     evidence_ids: set[str],
@@ -130,10 +248,12 @@ def validate_proposal(
             errors.append(
                 f"operator_action must be one of {sorted(OPERATOR_ACTIONS)}; got {action!r}"
             )
-        elif cls and cls not in OPERATOR_ACTIONS[action]:
+        elif cls and action not in PER_CLASS_ACTIONS.get(cls, ()):
             errors.append(f"operator_action {action!r} does not fix a {cls!r} failure")
         if not cls:
             errors.append("an operator_action must name the failure class it fixes")
+        if action == "escalate_owner":
+            errors.extend(_job_escalation_errors(proposal, evidence))
         if proposal.target is None:
             errors.append("an operator_action needs a target")
         if not proposal.evidence_ids:
@@ -235,6 +355,9 @@ def resolve_status(
             if errors:
                 reasons.append("proposal_invalid")
                 rca["proposal_errors"] = errors
+                status = _lowest(status, "likely")
+            elif fix.operator_action == "escalate_owner":
+                reasons.append("escalation_not_remediation")
                 status = _lowest(status, "likely")
     rca["actionable"] = status == "conclusive"
     return status, reasons

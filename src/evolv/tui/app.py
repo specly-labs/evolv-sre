@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shlex
 import time
 from pathlib import Path
@@ -18,8 +19,9 @@ from rich.text import Text
 from textual import on
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.command import SimpleProvider
 from textual.containers import Horizontal, Vertical
-from textual.widgets import DataTable, Footer, Input, Label, RichLog, Static
+from textual.widgets import Button, DataTable, Footer, Input, Label, RichLog, Static
 
 from evolv.tui.modals import Chooser, PromotionModal
 from evolv.tui.stream import StreamBuffer
@@ -31,6 +33,7 @@ HELP = """commands
   /tools [disable|rollback NAME [VERSION]]  promoted tool registry
   /runbooks [forget ID]  runbook memory
   /evidence           re-render the evidence ledger
+  /fix [copy|save [path]]  copy or save a validated fix proposal
   /report [path]      write a Markdown postmortem
   /budget             step, token and time budget
   /new                start a fresh thread
@@ -41,12 +44,51 @@ HELP = """commands
   /help               this list"""
 
 
+class AgentCommands(SimpleProvider):
+    """Palette actions backed by the same guarded app actions as the hotkeys."""
+
+    def __init__(self, screen, match_style=None) -> None:
+        app = screen.app
+        commands = [
+            ("Focus command input", app.action_focus_prompt, "Enter a diagnosis or slash command"),
+            ("Show help", app.action_show_help, "List console commands"),
+            (
+                "Refresh evidence",
+                app.action_refresh_evidence,
+                "Re-render the current evidence ledger",
+            ),
+        ]
+        if app._validated_fix() is not None:
+            commands.extend(
+                [
+                    (
+                        "Copy validated fix",
+                        app.action_copy_fix,
+                        "Copy the validated proposal as JSON",
+                    ),
+                    (
+                        "Save validated fix",
+                        app.action_save_fix,
+                        "Save the validated proposal as a private JSON file",
+                    ),
+                ]
+            )
+        super().__init__(screen, commands)
+        self(screen, match_style)
+
+
 class AgentApp(App[None]):
     CSS_PATH = "app.tcss"
     TITLE = "Evolv-SRE"
+    HORIZONTAL_BREAKPOINTS: ClassVar[list[tuple[int, str]]] = [(0, "-compact"), (100, "-standard")]
+
+    COMMANDS: ClassVar[set] = {AgentCommands, *App.COMMANDS}
+    COMMAND_PALETTE_DISPLAY = "Ctrl+P"
 
     BINDINGS: ClassVar[list[Binding]] = [
         Binding("ctrl+c", "cancel_run", "Cancel run", priority=True),
+        Binding("ctrl+shift+c", "copy_fix", "Copy fix", show=False),
+        Binding("ctrl+shift+s", "save_fix", "Save fix", show=False),
         Binding("f1", "help", "Help"),
         Binding("f5", "refresh_panels", "Refresh"),
         Binding("ctrl+q", "quit", "Quit"),
@@ -71,6 +113,9 @@ class AgentApp(App[None]):
                 yield Static("no cluster context", id="cluster")
                 yield RichLog(id="timeline", wrap=True, markup=False, highlight=False)
                 yield Static("", id="rca")
+                with Horizontal(id="fix-actions"):
+                    yield Button("Copy fix", id="copy-fix")
+                    yield Button("Save fix", id="save-fix")
             with Vertical(id="right"):
                 yield Label("budget", classes="panel-title")
                 yield Static("", id="budget")
@@ -185,7 +230,16 @@ class AgentApp(App[None]):
                 key=ev.get("id"),
             )
 
+    def _validated_fix(self) -> dict | None:
+        """Only finalized, explicitly validated graph proposals may leave the TUI."""
+        fix = (self.last_result or {}).get("fix")
+        return fix if isinstance(fix, dict) and fix.get("validated") is True else None
+
+    def _render_fix_actions(self) -> None:
+        self.query_one("#fix-actions", Horizontal).display = self._validated_fix() is not None
+
     def render_rca(self) -> None:
+        self._render_fix_actions()
         rca = (self.last_result or {}).get("rca") or {}
         panel = self.query_one("#rca", Static)
         if not rca:
@@ -203,6 +257,61 @@ class AgentApp(App[None]):
         if fix.get("description"):
             lines.append(f"proposed fix (not executed): {fix['description']}")
         panel.update(Text("\n".join(lines)))
+
+    def action_focus_prompt(self) -> None:
+        self.query_one("#prompt", Input).focus()
+
+    def action_show_help(self) -> None:
+        self._say(HELP)
+
+    def action_refresh_evidence(self) -> None:
+        self.render_evidence()
+        self._say(f"{len(self.last_result.get('evidence') or [])} evidence item(s) in the ledger")
+
+    def action_copy_fix(self) -> None:
+        fix = self._validated_fix()
+        if fix is None:
+            self._say("no validated fix to copy")
+            return
+        try:
+            self.copy_to_clipboard(json.dumps(fix, indent=2, sort_keys=True) + "\n")
+        except Exception as exc:
+            self._say(f"fix not copied: {exc}")
+            return
+        self._say("validated fix copied to clipboard; it was not applied")
+
+    def action_save_fix(self) -> None:
+        self._save_fix()
+
+    def _save_fix(self, path: str | None = None) -> None:
+        fix = self._validated_fix()
+        if fix is None:
+            self._say("no validated fix to save")
+            return
+        home = self.session.settings.home if self.session else Path.home() / ".evolv"
+        filename = f"{self.current_thread.replace(':', '-') or 'last-run'}.fix.json"
+        target = Path(path).expanduser() if path else Path(home) / "fixes" / filename
+        try:
+            content = json.dumps(fix, indent=2, sort_keys=True) + "\n"
+            target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(content)
+        except FileExistsError:
+            self._say(f"fix not saved: {target} already exists")
+            return
+        except (OSError, TypeError, ValueError) as exc:
+            self._say(f"fix not saved: {exc}")
+            return
+        self._say(f"validated fix saved to {target}; it was not applied")
+
+    @on(Button.Pressed, "#copy-fix")
+    def on_copy_fix_pressed(self, event: Button.Pressed) -> None:
+        self.action_copy_fix()
+
+    @on(Button.Pressed, "#save-fix")
+    def on_save_fix_pressed(self, event: Button.Pressed) -> None:
+        self.action_save_fix()
 
     def _status(self, text: str) -> None:
         self.query_one("#status", Static).update(text)
@@ -387,6 +496,9 @@ class AgentApp(App[None]):
         self.session.thread_id = ""
         self.current_thread = ""
         self.last_result = {}
+        self.render_evidence({})
+        self.render_rca()
+        self._render_budget()
         self._render_cluster()
         self._say(f"now on {name} ({self.cluster_fp}); previous thread is resumable")
 
@@ -471,8 +583,15 @@ class AgentApp(App[None]):
             )
 
     async def cmd_evidence(self, args: list[str]) -> None:
-        self.render_evidence()
-        self._say(f"{len(self.last_result.get('evidence') or [])} evidence item(s) in the ledger")
+        self.action_refresh_evidence()
+
+    async def cmd_fix(self, args: list[str]) -> None:
+        if len(args) == 1 and args[0] == "copy":
+            self.action_copy_fix()
+        elif args and args[0] == "save" and len(args) <= 2:
+            self._save_fix(args[1] if len(args) == 2 else None)
+        else:
+            self._say("usage: /fix copy | /fix save [path]")
 
     async def cmd_report(self, args: list[str]) -> None:
         from evolv.report.markdown import render

@@ -28,21 +28,12 @@ def issues(sid: str) -> set[str]:
     return {finding.issue for finding in scan(snapshot_of(sid), CLUSTER_FP)}
 
 
-# A held-out scenario whose class is one of the spec's pending additions cannot be found:
-# the scanner's vocabulary is `TAXONOMY`, and the class is not in it. Strict xfail keeps
-# the gap visible and breaks the suite the day the taxonomy grows and the scanner is
-# expected to name it.
-PENDING_CLASSES = {"31": "job_failure"}
-
-
 @pytest.mark.parametrize(
     "sid,cls",
-    [(str(e["id"]), e["cls"]) for e in expected() if e["cls"] != "healthy"],
+    [(str(e["id"]), e["cls"]) for e in expected() if e["cls"] != "healthy" and not e.get("sealed")],
     ids=lambda v: str(v),
 )
 def test_the_scanner_finds_the_scenario_its_ground_truth_names(sid, cls):
-    if sid in PENDING_CLASSES:
-        pytest.xfail(f"{cls} is not in TAXONOMY yet (SPEC-v3.1.1 §5)")
     found = issues(sid)
     assert cls in found, f"{sid}: expected {cls}, found {sorted(found)}"
 
@@ -104,7 +95,7 @@ def test_06_is_reported_as_a_hint_the_agent_must_investigate():
 
 
 def test_a_hint_sorts_after_every_real_finding():
-    for sid in [str(e["id"]) for e in expected()]:
+    for sid in [str(e["id"]) for e in expected() if not e.get("sealed")]:
         states = [f.unverified for f in scan(snapshot_of(sid), CLUSTER_FP)]
         assert states == sorted(states), f"{sid}: a hint must come last"
 
@@ -112,13 +103,8 @@ def test_a_hint_sorts_after_every_real_finding():
 # ---- the scenarios written after the classifier, never tuned on ----
 
 
-def test_31_a_failed_job_is_detected_but_named_wrong():
-    """The scanner sees the failure and calls it `rollout_stuck`: a Job is not a rollout.
-
-    Detection is not the gap here; the vocabulary is. `job_failure` is in the spec and
-    not in `TAXONOMY`, so the finding cannot be named correctly until it is.
-    """
-    assert issues("31") == {"rollout_stuck"}
+def test_31_a_failed_job_uses_its_own_taxonomy_class():
+    assert issues("31") == {"job_failure"}
 
 
 def test_13_a_crash_loop_is_found_as_crash_exit():

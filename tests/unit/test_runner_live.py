@@ -52,6 +52,11 @@ def test_a_plan_lists_what_it_would_do():
         assert needle in text, needle
 
 
+def test_a_sealed_scenario_is_refused_in_live_plans():
+    with pytest.raises(Refused, match="sealed scenarios cannot be run: 33"):
+        _plan(scenarios=["33"])
+
+
 def test_no_session_cap_is_refused():
     with pytest.raises(Refused, match="session cap is required"):
         _plan(caps=None)
